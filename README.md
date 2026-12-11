@@ -63,9 +63,26 @@ dotnet test Watchdog.sln
 ```bash
 cd client
 npm install
-npm run dev     # development server
+npm run dev     # development server (http://localhost:5173)
 npm run build   # type-check and production bundle
 ```
+
+The client reads the Watchdog API base URL from the Vite env var
+`VITE_API_BASE_URL` (default `http://localhost:5000`). Set it for a non-local
+backend, for example:
+
+```bash
+VITE_API_BASE_URL=https://staging.example.com npm run dev
+```
+
+The dashboard is the Health Guardian view: a device list (name, kind, power
+type, online/offline badge, latest battery, or `n/a` when a device reports no
+battery) and a per-device time-series chart of battery % and online/offline
+built from the stored health samples the API returns. Selecting a device loads
+its chart. Consistent with the Ring API being server-to-server only, the client
+calls **only** the Watchdog API and never contacts Ring or handles Ring tokens.
+Every page shows the footer: *Watchdog is an independent project and is not
+endorsed by Ring.*
 
 ## Ring account linking (Week 1)
 
@@ -120,7 +137,8 @@ deterministic cycle without waiting.
 - `GET /api/devices/{id}/health?from=&to=` returns the device's health samples in
   `sampled_at` order for charting.
 
-Both are household-scoped.
+Both are household-scoped. The React dashboard in `client/` consumes exactly
+these two endpoints (see [Run the client](#run-the-client)).
 
 ## Health probes
 
@@ -135,5 +153,6 @@ green, the data model + migrations, the Ring API adapter (mock + skeleton),
 encrypted token storage, OAuth account linking, idempotent device discovery, the
 HMAC-verified webhook endpoint with exactly-once storage, health polling, the
 health probes, and the dashboard data endpoints are all in place and covered by
-tests (including the four Week-1 exit behaviors). The React dashboard UI arrives
-in the next feature.
+tests (including the four Week-1 exit behaviors). The React dashboard UI
+(device list plus per-device health chart, with the not-endorsed-by-Ring footer)
+is built in `client/` and consumes the two household-scoped dashboard endpoints.
