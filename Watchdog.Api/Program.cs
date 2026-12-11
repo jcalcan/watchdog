@@ -1,25 +1,60 @@
+using Watchdog.Api.Configuration;
+using Watchdog.Core.Linking;
 using Watchdog.Infrastructure;
+using Watchdog.Infrastructure.Ring;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
-// Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
+// Controllers (thin) + problem-details errors without stack traces.
+builder.Services.AddControllers();
+builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
+
+// Configuration/env helper: prefer an explicit config key, fall back to env var.
+string? Config(string key) =>
+    builder.Configuration[key] ?? Environment.GetEnvironmentVariable(key);
 
 // EF Core (Npgsql). The connection comes from DATABASE_URL (a connection URI,
 // parsed into an Npgsql connection string). Provider selection lives in
 // AddWatchdogInfrastructure so tests can swap in SQLite.
-var databaseUrl = builder.Configuration["DATABASE_URL"]
-    ?? Environment.GetEnvironmentVariable("DATABASE_URL");
+var databaseUrl = Config("DATABASE_URL");
 if (!string.IsNullOrWhiteSpace(databaseUrl))
 {
     builder.Services.AddWatchdogInfrastructure(databaseUrl);
+
+    // Token encryption key (TOKEN_ENCRYPTION_KEY). Fail fast at startup if absent;
+    // there is no hardcoded fallback.
+    builder.Services.AddTokenProtection(Config("TOKEN_ENCRYPTION_KEY"));
+
+    // Ring adapter: MOCK by default. Set Ring:UseLive=true (and provide the base
+    // URL + credentials) to wire the real client once official Ring docs exist.
+    var useLiveRing = string.Equals(Config("Ring:UseLive"), "true", StringComparison.OrdinalIgnoreCase);
+    builder.Services.AddRingClient(useLiveRing, new RingApiOptions
+    {
+        BaseUrl = Config("RING_API_BASE_URL"),
+        ClientId = Config("RING_CLIENT_ID"),
+        ClientSecret = Config("RING_CLIENT_SECRET"),
+    });
+
+    // OAuth linking options from env/config (base URL + client id + app base URL).
+    builder.Services.Configure<RingOAuthOptions>(o =>
+    {
+        o.AuthorizationBaseUrl = Config("RING_AUTH_BASE_URL");
+        o.ClientId = Config("RING_CLIENT_ID");
+        o.AppBaseUrl = Config("APP_BASE_URL");
+    });
+
+    // WEEK-1 SIMPLIFICATION: single demo household until a real auth system exists.
+    builder.Services.Configure<DemoHouseholdOptions>(builder.Configuration.GetSection("DemoHousehold"));
+
+    builder.Services.AddLinkingAndDiscovery();
 }
 else
 {
     // No database configured (e.g. design time or minimal local run): register the
-    // provider-agnostic services so the app still composes.
+    // provider-agnostic services so the app still composes. The Ring linking stack
+    // depends on the DbContext, so it is wired only when persistence exists.
     builder.Services.AddWatchdogCore();
 }
 
@@ -32,6 +67,13 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+app.UseExceptionHandler();
+app.UseStatusCodePages();
 app.UseHttpsRedirection();
 
+app.MapControllers();
+
 app.Run();
+
+// Exposed so WebApplicationFactory-based integration tests can reference the entry point.
+public partial class Program { }

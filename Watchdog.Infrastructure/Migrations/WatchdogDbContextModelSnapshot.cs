@@ -299,6 +299,43 @@ namespace Watchdog.Infrastructure.Migrations
                     b.ToTable("ring_account_links", (string)null);
                 });
 
+            modelBuilder.Entity("Watchdog.Core.Domain.RingLinkState", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("ConsumedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("consumed_at");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("state");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("State")
+                        .IsUnique()
+                        .HasDatabaseName("ux_ring_link_states_state");
+
+                    b.ToTable("ring_link_states", (string)null);
+                });
+
             modelBuilder.Entity("Watchdog.Core.Domain.Subscription", b =>
                 {
                     b.Property<Guid>("Id")

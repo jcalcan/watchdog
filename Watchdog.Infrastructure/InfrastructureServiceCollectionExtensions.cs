@@ -1,7 +1,13 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Watchdog.Core.Abstractions;
+using Watchdog.Core.Discovery;
+using Watchdog.Core.Linking;
+using Watchdog.Core.Ring;
+using Watchdog.Core.Security;
 using Watchdog.Infrastructure.Persistence;
+using Watchdog.Infrastructure.Ring;
+using Watchdog.Infrastructure.Security;
 
 namespace Watchdog.Infrastructure;
 
@@ -29,6 +35,52 @@ public static class InfrastructureServiceCollectionExtensions
     public static IServiceCollection AddWatchdogCore(this IServiceCollection services)
     {
         services.AddSingleton<IClock, SystemClock>();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the token protector keyed from TOKEN_ENCRYPTION_KEY. Fails fast
+    /// (throws) when the key is missing or the wrong size, so the app never runs
+    /// with a weak or implicit key. There is no hardcoded fallback.
+    /// </summary>
+    public static IServiceCollection AddTokenProtection(this IServiceCollection services, string? tokenEncryptionKey)
+    {
+        // Validate up front so startup fails clearly if the key is absent.
+        var protector = AesTokenProtector.FromConfiguredKey(tokenEncryptionKey);
+        services.AddSingleton<ITokenProtector>(protector);
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the Ring adapter. The MOCK is used by default; set
+    /// <paramref name="useLiveRing"/> true (e.g. from a Ring:UseLive config flag)
+    /// to wire the real <see cref="RingApiClient"/> once official Ring docs exist.
+    /// </summary>
+    public static IServiceCollection AddRingClient(
+        this IServiceCollection services, bool useLiveRing, RingApiOptions ringApiOptions)
+    {
+        if (useLiveRing)
+        {
+            services.AddSingleton(ringApiOptions);
+            services.AddHttpClient<IRingApiClient, RingApiClient>();
+        }
+        else
+        {
+            services.AddSingleton<IRingApiClient, MockRingApiClient>();
+        }
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the account-linking and device-discovery services plus their EF
+    /// Core stores. Scoped because they use the scoped DbContext.
+    /// </summary>
+    public static IServiceCollection AddLinkingAndDiscovery(this IServiceCollection services)
+    {
+        services.AddScoped<IAccountLinkStore, EfAccountLinkStore>();
+        services.AddScoped<IDeviceStore, EfDeviceStore>();
+        services.AddScoped<AccountLinkingService>();
+        services.AddScoped<DeviceDiscoveryService>();
         return services;
     }
 }

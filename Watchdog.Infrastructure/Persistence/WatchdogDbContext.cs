@@ -18,6 +18,7 @@ public class WatchdogDbContext : DbContext
 
     public DbSet<Household> Households => Set<Household>();
     public DbSet<RingAccountLink> RingAccountLinks => Set<RingAccountLink>();
+    public DbSet<RingLinkState> RingLinkStates => Set<RingLinkState>();
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<WebhookEvent> WebhookEvents => Set<WebhookEvent>();
     public DbSet<HealthSample> HealthSamples => Set<HealthSample>();
@@ -36,6 +37,7 @@ public class WatchdogDbContext : DbContext
 
         modelBuilder.ApplyConfiguration(new HouseholdConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new RingAccountLinkConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new RingLinkStateConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new DeviceConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new WebhookEventConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new HealthSampleConfiguration(isNpgsql));
