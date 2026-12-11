@@ -1,1 +1,13 @@
 .kiro/settings/
+
+# .NET build artifacts
+bin/
+obj/
+*.user
+
+# Local writable toolchain dirs (sandbox env)
+.dotnet-home/
+.nuget-pkgs/
+.tmp/
+
+# Client build output and deps are ignored by client/.gitignore
