@@ -1,0 +1,94 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Watchdog.Core.Abstractions;
+using Watchdog.Core.Ring;
+using Watchdog.Infrastructure.Health;
+using Watchdog.Infrastructure.Persistence;
+using Watchdog.Infrastructure.Ring;
+using Watchdog.Tests.Support;
+
+namespace Watchdog.Tests.Webhooks;
+
+/// <summary>
+/// Spins up the REAL API host (so HMAC verification and the unique-constraint
+/// catch run for real) but swaps the production Npgsql DbContext for a shared
+/// in-memory SQLite connection. SQLite enforces UNIQUE indexes and throws on
+/// violation, so the idempotency test is not vacuous.
+///
+/// A deterministic <see cref="FakeClock"/> replaces the system clock so time is
+/// controllable from the test.
+/// </summary>
+public sealed class WebhookTestFactory : WebApplicationFactory<Program>
+{
+    // 32-byte key (Base64) used only in tests; production reads TOKEN_ENCRYPTION_KEY.
+    private const string TestTokenKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+
+    public const string WebhookSecret = "test-webhook-secret-value";
+    public const string SignatureHeader = "X-Ring-Signature";
+
+    private readonly SqliteConnection _connection;
+    public FakeClock Clock { get; } = new(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+
+    public WebhookTestFactory()
+    {
+        _connection = new SqliteConnection("DataSource=:memory:");
+        _connection.Open();
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        // Provide the config the production wiring requires so services register.
+        // DATABASE_URL just has to be non-empty; the DbContext is replaced below.
+        builder.UseSetting("DATABASE_URL", "postgres://unused/replaced-by-sqlite");
+        builder.UseSetting("TOKEN_ENCRYPTION_KEY", TestTokenKey);
+        builder.UseSetting("RING_WEBHOOK_SECRET", WebhookSecret);
+        builder.UseSetting("Webhook:SignatureHeader", SignatureHeader);
+        // Do not run the background poller timer during tests.
+        builder.UseSetting("HealthPolling:Enabled", "false");
+
+        builder.ConfigureTestServices(services =>
+        {
+            // Replace the Npgsql-registered DbContext with SQLite on a shared
+            // connection so every request sees the same in-memory database.
+            services.RemoveAll(typeof(DbContextOptions<WatchdogDbContext>));
+            services.RemoveAll<WatchdogDbContext>();
+            services.AddDbContext<WatchdogDbContext>(options => options.UseSqlite(_connection));
+
+            // Deterministic clock.
+            services.RemoveAll<IClock>();
+            services.AddSingleton<IClock>(Clock);
+
+            // Mock Ring client keyed to the deterministic clock (health is stable).
+            services.RemoveAll<IRingApiClient>();
+            services.AddSingleton<IRingApiClient>(new MockRingApiClient(Clock));
+
+            // Create the schema once.
+            using var scope = services.BuildServiceProvider().CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<WatchdogDbContext>();
+            db.Database.EnsureCreated();
+        });
+    }
+
+    /// <summary>Runs an action inside a DI scope with the shared DbContext.</summary>
+    public async Task<T> WithDbAsync<T>(Func<WatchdogDbContext, Task<T>> action)
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<WatchdogDbContext>();
+        return await action(db);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing)
+        {
+            _connection.Dispose();
+        }
+    }
+}

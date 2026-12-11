@@ -1,10 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Watchdog.Core.Abstractions;
+using Watchdog.Core.Dashboard;
 using Watchdog.Core.Discovery;
+using Watchdog.Core.Health;
 using Watchdog.Core.Linking;
 using Watchdog.Core.Ring;
 using Watchdog.Core.Security;
+using Watchdog.Core.Webhooks;
+using Watchdog.Infrastructure.Health;
 using Watchdog.Infrastructure.Persistence;
 using Watchdog.Infrastructure.Ring;
 using Watchdog.Infrastructure.Security;
@@ -81,6 +85,37 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IDeviceStore, EfDeviceStore>();
         services.AddScoped<AccountLinkingService>();
         services.AddScoped<DeviceDiscoveryService>();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers webhook verification + processing. The signature verifier and
+    /// processing service are stateless over a scoped store (EF Core DbContext).
+    /// </summary>
+    public static IServiceCollection AddWebhookProcessing(this IServiceCollection services)
+    {
+        services.AddSingleton<WebhookSignatureVerifier>();
+        services.AddScoped<IWebhookStore, EfWebhookStore>();
+        services.AddScoped<WebhookProcessingService>();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the Health Guardian poller: the Core poll logic (scoped, uses the
+    /// DbContext) and the BackgroundService that drives it on an interval.
+    /// </summary>
+    public static IServiceCollection AddHealthPolling(this IServiceCollection services)
+    {
+        services.AddScoped<IHealthPollingStore, EfHealthPollingStore>();
+        services.AddScoped<HealthPollingService>();
+        services.AddHostedService<HealthPollingHostedService>();
+        return services;
+    }
+
+    /// <summary>Registers the dashboard read model (household-scoped queries).</summary>
+    public static IServiceCollection AddDashboardQueries(this IServiceCollection services)
+    {
+        services.AddScoped<IDashboardQueries, EfDashboardQueries>();
         return services;
     }
 }

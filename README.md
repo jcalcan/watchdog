@@ -88,10 +88,52 @@ access.
 auth endpoints act on a single demo household resolved from configuration. A real
 auth layer replaces this later; every endpoint already scopes by household id.
 
+## Webhooks (Week 1)
+
+`POST /webhooks/ring` receives Ring deliveries. The handler reads the RAW body
+bytes first, verifies the HMAC over those bytes (constant-time comparison,
+`RING_WEBHOOK_SECRET`) BEFORE parsing, and returns 401 storing nothing on a bad
+or missing signature. Only `motion_detected`, `button_press`, `device_online`,
+and `device_offline` are processed; unknown types return 200 and store nothing
+else. Each event is stored exactly once via the UNIQUE `provider_event_id` index,
+so a duplicate delivery returns 200 with no second row and no second alert. Side
+effects run only on a first insert: online/offline write a health sample and
+update `last_online_state` (out-of-order deliveries never corrupt current state);
+motion/button create exactly one alert.
+
+The signature header name, HMAC algorithm, signature encoding, and the webhook
+payload field names are undocumented Ring details: they sit behind the `Webhook`
+config section with `TODO(ring-docs)` placeholders, so they can be set from
+config once the official Ring docs are available.
+
+## Health Guardian polling (Week 1)
+
+Because Ring has no battery webhook, a `HealthPollingHostedService` polls device
+health on a configurable interval (`HealthPolling:IntervalHours`, default 6) and
+writes a `health_samples` row per device per cycle (source = poll), backing off
+on HTTP 429. The per-cycle logic is a public method so a test can run one
+deterministic cycle without waiting.
+
+## Dashboard data endpoints (Week 1)
+
+- `GET /api/devices` lists the household's devices with online state and latest battery.
+- `GET /api/devices/{id}/health?from=&to=` returns the device's health samples in
+  `sampled_at` order for charting.
+
+Both are household-scoped.
+
+## Health probes
+
+- `GET /health/live` returns 200 if the process is up.
+- `GET /health/ready` returns 200 only if the database is reachable and migrations
+  are current, otherwise 503. Both are unauthenticated and return no secrets.
+
 ## Status
 
-Week 1: the solution, the four .NET projects, and the React client build green.
-The data model + migrations, the Ring API adapter (mock + skeleton), encrypted
-token storage, OAuth account linking, and idempotent device discovery are in
-place. The webhook endpoint, health polling, and the dashboard arrive in later
-features.
+Week 1 backend is feature-complete: the solution and four .NET projects build
+green, the data model + migrations, the Ring API adapter (mock + skeleton),
+encrypted token storage, OAuth account linking, idempotent device discovery, the
+HMAC-verified webhook endpoint with exactly-once storage, health polling, the
+health probes, and the dashboard data endpoints are all in place and covered by
+tests (including the four Week-1 exit behaviors). The React dashboard UI arrives
+in the next feature.

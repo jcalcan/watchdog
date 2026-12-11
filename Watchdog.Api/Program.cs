@@ -1,6 +1,8 @@
 using Watchdog.Api.Configuration;
 using Watchdog.Core.Linking;
+using Watchdog.Core.Webhooks;
 using Watchdog.Infrastructure;
+using Watchdog.Infrastructure.Health;
 using Watchdog.Infrastructure.Ring;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -49,6 +51,26 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     builder.Services.Configure<DemoHouseholdOptions>(builder.Configuration.GetSection("DemoHousehold"));
 
     builder.Services.AddLinkingAndDiscovery();
+
+    // Webhook verification + processing. The HMAC secret comes from
+    // RING_WEBHOOK_SECRET (env); the signature header name and algorithm are
+    // undocumented Ring details bound from the Webhook config section with
+    // placeholder defaults (see WebhookOptions TODO(ring-docs)).
+    builder.Services.Configure<WebhookOptions>(o =>
+    {
+        builder.Configuration.GetSection(WebhookOptions.SectionName).Bind(o);
+        o.Secret = Config("RING_WEBHOOK_SECRET");
+    });
+    builder.Services.AddWebhookProcessing();
+
+    // Dashboard read model consumed by the React client.
+    builder.Services.AddDashboardQueries();
+
+    // Health Guardian poller: configurable interval (HealthPolling:IntervalHours,
+    // default 6h). Because there is no battery webhook, battery/status is polled.
+    builder.Services.Configure<HealthPollingOptions>(
+        builder.Configuration.GetSection(HealthPollingOptions.SectionName));
+    builder.Services.AddHealthPolling();
 }
 else
 {
