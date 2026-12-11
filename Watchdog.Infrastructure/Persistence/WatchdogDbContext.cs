@@ -1,0 +1,47 @@
+using Microsoft.EntityFrameworkCore;
+using Watchdog.Core.Domain;
+using Watchdog.Infrastructure.Persistence.Configurations;
+
+namespace Watchdog.Infrastructure.Persistence;
+
+/// <summary>
+/// EF Core context for Watchdog. Production provider is Npgsql (PostgreSQL);
+/// tests swap in EF Core SQLite. Provider-specific choices (timestamptz) are
+/// guarded in the entity configurations so the same model works on both.
+/// </summary>
+public class WatchdogDbContext : DbContext
+{
+    public WatchdogDbContext(DbContextOptions<WatchdogDbContext> options)
+        : base(options)
+    {
+    }
+
+    public DbSet<Household> Households => Set<Household>();
+    public DbSet<RingAccountLink> RingAccountLinks => Set<RingAccountLink>();
+    public DbSet<Device> Devices => Set<Device>();
+    public DbSet<WebhookEvent> WebhookEvents => Set<WebhookEvent>();
+    public DbSet<HealthSample> HealthSamples => Set<HealthSample>();
+    public DbSet<Alert> Alerts => Set<Alert>();
+    public DbSet<IncidentPacket> IncidentPackets => Set<IncidentPacket>();
+    public DbSet<IncidentItem> IncidentItems => Set<IncidentItem>();
+    public DbSet<Subscription> Subscriptions => Set<Subscription>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        base.OnModelCreating(modelBuilder);
+
+        // timestamptz is applied only under Npgsql (see TimestampConventions) so the
+        // SQLite test provider keeps the default DateTimeOffset mapping.
+        var isNpgsql = Database.IsNpgsql();
+
+        modelBuilder.ApplyConfiguration(new HouseholdConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new RingAccountLinkConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new DeviceConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new WebhookEventConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new HealthSampleConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new AlertConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new IncidentPacketConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new IncidentItemConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new SubscriptionConfiguration(isNpgsql));
+    }
+}

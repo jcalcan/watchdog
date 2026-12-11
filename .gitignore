@@ -9,5 +9,6 @@ obj/
 .dotnet-home/
 .nuget-pkgs/
 .tmp/
+.dotnet-tools/
 
 # Client build output and deps are ignored by client/.gitignore
