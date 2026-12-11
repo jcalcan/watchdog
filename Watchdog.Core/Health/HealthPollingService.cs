@@ -1,0 +1,105 @@
+using Microsoft.Extensions.Logging;
+using Watchdog.Core.Abstractions;
+using Watchdog.Core.Domain;
+using Watchdog.Core.Linking;
+using Watchdog.Core.Ring;
+
+namespace Watchdog.Core.Health;
+
+/// <summary>
+/// The Health Guardian poll logic. Because Ring has NO battery webhook, battery
+/// and online status are polled on a schedule and stored as health samples.
+///
+/// The actual timer lives in a hosted service (Infrastructure); this class holds
+/// the per-cycle logic so a test can run exactly ONE deterministic cycle via
+/// <see cref="RunPollCycleAsync"/> without waiting for the interval.
+/// </summary>
+public sealed class HealthPollingService
+{
+    private readonly IHealthPollingStore _store;
+    private readonly AccountLinkingService _linking;
+    private readonly IRingApiClient _ring;
+    private readonly IClock _clock;
+    private readonly ILogger<HealthPollingService> _logger;
+
+    public HealthPollingService(
+        IHealthPollingStore store,
+        AccountLinkingService linking,
+        IRingApiClient ring,
+        IClock clock,
+        ILogger<HealthPollingService> logger)
+    {
+        _store = store;
+        _linking = linking;
+        _ring = ring;
+        _clock = clock;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Runs one poll cycle: for every household with a live link, read each
+    /// device's health and write a health sample (source=poll). Returns the
+    /// number of samples written. Backs off on HTTP 429 (never hammers the API).
+    /// </summary>
+    public async Task<int> RunPollCycleAsync(CancellationToken cancellationToken = default)
+    {
+        var links = await _store.GetLiveLinksAsync(cancellationToken);
+        var written = 0;
+
+        foreach (var link in links)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string accessToken;
+            try
+            {
+                accessToken = await _linking.EnsureValidAccessTokenAsync(link.Id, cancellationToken);
+            }
+            catch (NeedsRelinkException)
+            {
+                // Refresh failed: the link now needs re-linking. Skip it this cycle;
+                // the UI surfaces needs_relink. Do not treat as a hard error.
+                _logger.LogWarning("Skipping poll for link {LinkId}: needs relink", link.Id);
+                continue;
+            }
+
+            var devices = await _store.GetDevicesAsync(link.HouseholdId, cancellationToken);
+            foreach (var device in devices)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var health = await _ring.GetDeviceHealthAsync(accessToken, device.RingDeviceId, cancellationToken);
+                    _store.AddHealthSample(new HealthSample
+                    {
+                        Id = Guid.NewGuid(),
+                        DeviceId = device.Id,
+                        SampledAt = _clock.UtcNow,
+                        OnlineState = health.OnlineState,
+                        BatteryPercent = health.BatteryPercent,
+                        Source = HealthSampleSource.Poll,
+                    });
+                    written++;
+
+                    // Reflect the freshest reading on the device too.
+                    device.LastOnlineState = health.OnlineState;
+                    device.LastSeenAt = _clock.UtcNow;
+                }
+                catch (RingRateLimitedException ex)
+                {
+                    // 429: respect the rate limit. Stop polling this household's
+                    // remaining devices this cycle rather than hammering the API.
+                    _logger.LogWarning(
+                        "Rate limited polling household {HouseholdId}; backing off (retry-after {RetryAfter})",
+                        link.HouseholdId, ex.RetryAfter);
+                    break;
+                }
+            }
+
+            await _store.SaveChangesAsync(cancellationToken);
+        }
+
+        _logger.LogInformation("Health poll cycle wrote {Count} samples", written);
+        return written;
+    }
+}
