@@ -1,11 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-using Watchdog.Api.Configuration;
-using Watchdog.Core.Abstractions;
-using Watchdog.Core.Domain;
 using Watchdog.Core.Webhooks;
-using Watchdog.Infrastructure.Persistence;
 
 namespace Watchdog.Api.Controllers;
 
@@ -13,12 +7,11 @@ namespace Watchdog.Api.Controllers;
 /// Receives Ring webhook deliveries. NON-NEGOTIABLE order (see SKILL.md
 /// "Webhook handling"): read the RAW body bytes, verify the HMAC over those raw
 /// bytes with a constant-time comparison BEFORE parsing, reject a bad signature
-/// with 401 storing nothing, then process (store exactly once, side effects on
-/// first insert only). Duplicates return 200 with no second row/alert.
+/// with 401 storing nothing, then process (store exactly once via the outbox;
+/// side effects run in the background). Duplicates return 200 with no new work.
 ///
-/// WEEK-1 SIMPLIFICATION: with no auth/routing system yet, the event is attributed
-/// to the configured demo household. This is a temporary shim, documented, NOT a
-/// Ring assumption.
+/// The household is resolved from the payload's Ring account id inside the
+/// processing service (W3) — there is no demo-household attribution here.
 /// </summary>
 [ApiController]
 [Route("webhooks/ring")]
@@ -26,24 +19,15 @@ public sealed class RingWebhookController : ControllerBase
 {
     private readonly WebhookSignatureVerifier _verifier;
     private readonly WebhookProcessingService _processing;
-    private readonly WatchdogDbContext _db;
-    private readonly IClock _clock;
-    private readonly DemoHouseholdOptions _demo;
     private readonly ILogger<RingWebhookController> _logger;
 
     public RingWebhookController(
         WebhookSignatureVerifier verifier,
         WebhookProcessingService processing,
-        WatchdogDbContext db,
-        IClock clock,
-        IOptions<DemoHouseholdOptions> demo,
         ILogger<RingWebhookController> logger)
     {
         _verifier = verifier;
         _processing = processing;
-        _db = db;
-        _clock = clock;
-        _demo = demo.Value;
         _logger = logger;
     }
 
@@ -63,16 +47,16 @@ public sealed class RingWebhookController : ControllerBase
             return Unauthorized();
         }
 
-        // 3. Parse + process only after verification.
-        var householdId = await ResolveHouseholdAsync(cancellationToken);
-        var result = await _processing.ProcessAsync(householdId, rawBody, cancellationToken);
+        // 3. Parse + process only after verification. The service resolves the
+        //    household from meta.account_id and audits anything it can't attribute.
+        var result = await _processing.ProcessAsync(rawBody, cancellationToken);
 
         // Everything that passed verification acknowledges with 200 (duplicates,
-        // unknown types, and invalid-but-signed bodies are all "received").
+        // unknown/unattributable events, and invalid-but-signed bodies).
         return result switch
         {
             WebhookResult.Invalid => Ok(new { received = true, stored = false, reason = "unparsable" }),
-            WebhookResult.IgnoredUnknownType => Ok(new { received = true, stored = false, reason = "unsupported_type" }),
+            WebhookResult.IgnoredUnknownType => Ok(new { received = true, stored = true, audit = true }),
             WebhookResult.Duplicate => Ok(new { received = true, stored = true, duplicate = true }),
             _ => Ok(new { received = true, stored = true, duplicate = false }),
         };
@@ -83,21 +67,5 @@ public sealed class RingWebhookController : ControllerBase
         using var buffer = new MemoryStream();
         await Request.Body.CopyToAsync(buffer, cancellationToken);
         return buffer.ToArray();
-    }
-
-    /// <summary>
-    /// WEEK-1 SIMPLIFICATION: resolve (and lazily create) the demo household.
-    /// Replaced by real delivery-to-household routing in a later week.
-    /// </summary>
-    private async Task<Guid> ResolveHouseholdAsync(CancellationToken cancellationToken)
-    {
-        var id = _demo.HouseholdId;
-        var exists = await _db.Households.AnyAsync(h => h.Id == id, cancellationToken);
-        if (!exists)
-        {
-            _db.Households.Add(new Household { Id = id, CreatedAt = _clock.UtcNow });
-            await _db.SaveChangesAsync(cancellationToken);
-        }
-        return id;
     }
 }

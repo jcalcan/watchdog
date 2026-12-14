@@ -22,33 +22,53 @@ public sealed class EfWebhookStore : IWebhookStore
     public EfWebhookStore(WatchdogDbContext db) => _db = db;
 
     public async Task<bool> TryIngestAsync(
-        WebhookEvent webhookEvent, CancellationToken cancellationToken = default)
+        WebhookEvent webhookEvent, bool enqueueOutbox, CancellationToken cancellationToken = default)
     {
-        var outbox = new WebhookOutbox
-        {
-            Id = Guid.NewGuid(),
-            WebhookEventId = webhookEvent.Id,
-            CreatedAt = webhookEvent.ReceivedAt,
-            ProcessedAt = null,
-            Attempts = 0,
-        };
-
+        WebhookOutbox? outbox = null;
         _db.WebhookEvents.Add(webhookEvent);
-        _db.WebhookOutbox.Add(outbox);
+        if (enqueueOutbox)
+        {
+            outbox = new WebhookOutbox
+            {
+                Id = Guid.NewGuid(),
+                WebhookEventId = webhookEvent.Id,
+                CreatedAt = webhookEvent.ReceivedAt,
+                ProcessedAt = null,
+                Attempts = 0,
+            };
+            _db.WebhookOutbox.Add(outbox);
+        }
         try
         {
-            // One SaveChanges == one transaction: event + outbox commit together.
+            // One SaveChanges == one transaction: event (+ outbox, if enqueued)
+            // commit together.
             await _db.SaveChangesAsync(cancellationToken);
             return true;
         }
         catch (DbUpdateException ex) when (IsUniqueViolation(ex))
         {
-            // Duplicate delivery: provider_event_id already exists. Neither row
-            // was committed. Detach both so the context stays usable.
+            // Duplicate delivery: provider_event_id already exists. Nothing was
+            // committed. Detach so the context stays usable.
             _db.Entry(webhookEvent).State = EntityState.Detached;
-            _db.Entry(outbox).State = EntityState.Detached;
+            if (outbox is not null)
+            {
+                _db.Entry(outbox).State = EntityState.Detached;
+            }
             return false;
         }
+    }
+
+    public async Task<Guid?> FindHouseholdByRingAccountIdAsync(
+        string ringAccountId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(ringAccountId))
+        {
+            return null;
+        }
+        var link = await _db.RingAccountLinks
+            .Where(l => l.RingAccountId == ringAccountId && l.UnlinkedAt == null)
+            .FirstOrDefaultAsync(cancellationToken);
+        return link?.HouseholdId;
     }
 
     public async Task<IReadOnlyList<WebhookOutbox>> GetPendingOutboxAsync(

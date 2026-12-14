@@ -2,57 +2,35 @@ using System.Net;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
-using Watchdog.Core.Domain;
 using Watchdog.Core.Webhooks;
 
 namespace Watchdog.Tests.Webhooks;
 
 /// <summary>
-/// End-to-end webhook tests through the REAL API host. They exercise the real
-/// HMAC verification and the real unique-constraint catch on SQLite (which
-/// enforces UNIQUE indexes), so they FAIL if either guard is reverted.
+/// End-to-end webhook tests through the REAL API host. They exercise real HMAC
+/// verification, account/device ownership resolution (W3), audit-only handling
+/// (W4), and the transactional outbox (W2/W5) on SQLite (which enforces UNIQUE
+/// indexes), so they fail if any guard is reverted.
+///
+/// Every signed payload carries account_id; the household is resolved from it
+/// through ring_account_links — there is no demo household.
 /// </summary>
 public class RingWebhookEndpointTests
 {
-    private static readonly Guid DemoHouseholdId = Guid.Parse("00000000-0000-0000-0000-000000000001");
-    private const string MotionDeviceRingId = "mock-ring-device-0001";
+    private const string AccountId = "ring-account-abc";
+    private const string MotionDeviceRingId = "ring-device-0001";
 
     private static WebhookSignatureVerifier Signer() =>
         new(Options.Create(new WebhookOptions
         {
             Secret = WebhookTestFactory.WebhookSecret,
             SignatureHeader = WebhookTestFactory.SignatureHeader,
-            // Defaults (HMACSHA256 / hex) match production defaults.
         }));
 
-    private static string MotionBody(string eventId) =>
+    private static string MotionBody(string eventId, string account = AccountId, string device = MotionDeviceRingId) =>
         $$"""
-        {"event_type":"motion_detected","device_id":"{{MotionDeviceRingId}}","event_id":"{{eventId}}","event_time":"2026-12-15T10:00:00Z"}
+        {"event_type":"motion_detected","account_id":"{{account}}","device_id":"{{device}}","event_id":"{{eventId}}","event_time":"2026-12-15T10:00:00Z"}
         """;
-
-    private static async Task SeedDeviceAsync(WebhookTestFactory factory, string ringDeviceId)
-    {
-        await factory.WithDbAsync<object?>(async db =>
-        {
-            if (!await db.Households.AnyAsync(h => h.Id == DemoHouseholdId))
-            {
-                db.Households.Add(new Household { Id = DemoHouseholdId, CreatedAt = factory.Clock.UtcNow });
-            }
-            if (!await db.Devices.AnyAsync(d => d.HouseholdId == DemoHouseholdId && d.RingDeviceId == ringDeviceId))
-            {
-                db.Devices.Add(new Device
-                {
-                    Id = Guid.NewGuid(),
-                    HouseholdId = DemoHouseholdId,
-                    RingDeviceId = ringDeviceId,
-                    Name = "Front Door",
-                    PowerType = PowerType.Battery,
-                });
-            }
-            await db.SaveChangesAsync();
-            return null;
-        });
-    }
 
     private static HttpRequestMessage SignedRequest(string body)
     {
@@ -67,46 +45,29 @@ public class RingWebhookEndpointTests
     }
 
     [Fact]
-    public async Task Signed_motion_delivered_twice_stores_one_event_and_one_alert()
+    public async Task Happy_path_motion_stored_once_and_one_alert()
     {
         using var factory = new WebhookTestFactory();
         var client = factory.CreateClient();
-        await SeedDeviceAsync(factory, MotionDeviceRingId);
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
 
         var body = MotionBody("evt-motion-123");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
 
-        var first = await client.SendAsync(SignedRequest(body));
-        var second = await client.SendAsync(SignedRequest(body));
+        var pendingOutbox = await factory.WithDbAsync(db => db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null));
+        Assert.Equal(1, pendingOutbox); // duplicate enqueued nothing
 
-        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, second.StatusCode); // duplicate is success, not error
+        Assert.Equal(1, await factory.DrainOutboxAsync());
 
-        // Ingest is transactional; side effects run from the outbox. Exactly one
-        // outbox row should exist (duplicate enqueued nothing), and draining it
-        // must create exactly one alert.
-        var pendingOutbox = await factory.WithDbAsync(db =>
-            db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null));
-        Assert.Equal(1, pendingOutbox);
+        var (events, alerts) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.CountAsync(x => x.ProviderEventId == "evt-motion-123"),
+            await db.Alerts.CountAsync()));
+        Assert.Equal(1, events);
+        Assert.Equal(1, alerts);
 
-        var processed = await factory.DrainOutboxAsync();
-        Assert.Equal(1, processed);
-
-        var (events, alerts, processedOutbox) = await factory.WithDbAsync(async db =>
-        {
-            var e = await db.WebhookEvents.CountAsync(x => x.ProviderEventId == "evt-motion-123");
-            var a = await db.Alerts.CountAsync();
-            var po = await db.WebhookOutbox.CountAsync(o => o.ProcessedAt != null);
-            return (e, a, po);
-        });
-
-        Assert.Equal(1, events); // exactly ONE row despite two deliveries
-        Assert.Equal(1, alerts); // exactly ONE alert
-        Assert.Equal(1, processedOutbox); // outbox row stamped processed
-
-        // Draining again is a no-op (idempotent): still one alert.
-        Assert.Equal(0, await factory.DrainOutboxAsync());
-        var alertsAfter = await factory.WithDbAsync(db => db.Alerts.CountAsync());
-        Assert.Equal(1, alertsAfter);
+        Assert.Equal(0, await factory.DrainOutboxAsync()); // idempotent
+        Assert.Equal(1, await factory.WithDbAsync(db => db.Alerts.CountAsync()));
     }
 
     [Fact]
@@ -114,25 +75,22 @@ public class RingWebhookEndpointTests
     {
         using var factory = new WebhookTestFactory();
         var client = factory.CreateClient();
-        await SeedDeviceAsync(factory, MotionDeviceRingId);
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
 
         var raw = Encoding.UTF8.GetBytes(MotionBody("evt-bad-sig"));
         var request = new HttpRequestMessage(HttpMethod.Post, "/webhooks/ring")
         {
             Content = new ByteArrayContent(raw),
         };
-        // Wrong signature.
         request.Headers.TryAddWithoutValidation(
             WebhookTestFactory.SignatureHeader, "deadbeefdeadbeefdeadbeefdeadbeef");
 
         var response = await client.SendAsync(request);
-
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
 
         var (events, alerts) = await factory.WithDbAsync(async db =>
             (await db.WebhookEvents.CountAsync(), await db.Alerts.CountAsync()));
-
-        Assert.Equal(0, events); // nothing stored
+        Assert.Equal(0, events);
         Assert.Equal(0, alerts);
     }
 
@@ -144,23 +102,104 @@ public class RingWebhookEndpointTests
 
         var raw = Encoding.UTF8.GetBytes(MotionBody("evt-no-sig"));
         var response = await client.PostAsync("/webhooks/ring", new ByteArrayContent(raw));
-
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
-    public async Task Unknown_event_type_returns_200_and_stores_nothing()
+    public async Task Unknown_account_stores_audit_row_200_no_side_effect()
     {
         using var factory = new WebhookTestFactory();
         var client = factory.CreateClient();
+        // No linked household for this account id.
 
-        var body = """{"event_type":"doorbell_dinged","device_id":"mock-ring-device-0001"}""";
+        var body = MotionBody("evt-unknown-acct", account: "no-such-account");
         var response = await client.SendAsync(SignedRequest(body));
-
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        var events = await factory.WithDbAsync(db => db.WebhookEvents.CountAsync());
-        Assert.Equal(0, events);
+        var (events, outbox, alerts) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-unknown-acct"),
+            await db.WebhookOutbox.CountAsync(),
+            await db.Alerts.CountAsync()));
+
+        Assert.Equal(1, events);  // minimal audit row
+        Assert.Equal(0, outbox);  // NO side-effect work
+        Assert.Equal(0, alerts);  // no downstream action
+    }
+
+    [Fact]
+    public async Task Foreign_device_stores_audit_row_200_no_side_effect()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        // Account is linked, but the device id is not owned by that household.
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        var body = MotionBody("evt-foreign-dev", device: "not-my-device");
+        var response = await client.SendAsync(SignedRequest(body));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var (outbox, alerts) = await factory.WithDbAsync(async db => (
+            await db.WebhookOutbox.CountAsync(),
+            await db.Alerts.CountAsync()));
+        Assert.Equal(0, outbox); // no side-effect work for a foreign device
+        Assert.Equal(0, alerts);
+    }
+
+    [Fact]
+    public async Task Unknown_event_type_stores_one_minimal_audit_row_no_downstream()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        var body = $$"""{"event_type":"doorbell_dinged","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-unknown-type"}""";
+        var response = await client.SendAsync(SignedRequest(body));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var (events, outbox, alerts, samples) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-unknown-type"),
+            await db.WebhookOutbox.CountAsync(),
+            await db.Alerts.CountAsync(),
+            await db.HealthSamples.CountAsync()));
+
+        Assert.Equal(1, events);  // exactly one minimal audit row
+        Assert.Equal(0, outbox);  // no side-effect work
+        Assert.Equal(0, alerts);  // no alert
+        Assert.Equal(0, samples); // no health sample
+
+        // The stored audit row keeps only minimal fields; no device attached.
+        var stored = await factory.WithDbAsync(db =>
+            db.WebhookEvents.SingleAsync(e => e.ProviderEventId == "evt-unknown-type"));
+        Assert.Equal("doorbell_dinged", stored.EventType);
+        Assert.Null(stored.DeviceId);
+        Assert.False(string.IsNullOrEmpty(stored.RawPayloadHash));
+    }
+
+    [Fact]
+    public async Task Ingest_commits_event_and_outbox_but_no_side_effect_until_drained()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        var response = await client.SendAsync(SignedRequest(MotionBody("evt-crash-1")));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var (events, pending, alertsBefore) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-crash-1"),
+            await db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null),
+            await db.Alerts.CountAsync()));
+        Assert.Equal(1, events);
+        Assert.Equal(1, pending);
+        Assert.Equal(0, alertsBefore); // side effect NOT yet applied (crash-safe)
+
+        Assert.Equal(1, await factory.DrainOutboxAsync());
+
+        var (alertsAfter, pendingAfter) = await factory.WithDbAsync(async db => (
+            await db.Alerts.CountAsync(),
+            await db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null)));
+        Assert.Equal(1, alertsAfter);
+        Assert.Equal(0, pendingAfter);
     }
 
     [Fact]
@@ -168,22 +207,17 @@ public class RingWebhookEndpointTests
     {
         using var factory = new WebhookTestFactory();
         var client = factory.CreateClient();
-        const string deviceRingId = "mock-ring-device-0002";
-        await SeedDeviceAsync(factory, deviceRingId);
+        const string deviceRingId = "ring-device-0002";
+        await factory.SeedLinkedHouseholdAsync(AccountId, deviceRingId, "Backyard");
 
-        // online at 10:00, then offline at 11:00 (in order) -> current = offline.
-        var online = $$"""{"event_type":"device_online","device_id":"{{deviceRingId}}","event_id":"on-1","event_time":"2026-12-15T10:00:00Z"}""";
-        var offline = $$"""{"event_type":"device_offline","device_id":"{{deviceRingId}}","event_id":"off-1","event_time":"2026-12-15T11:00:00Z"}""";
+        string Evt(string type, string id, string time) =>
+            $$"""{"event_type":"{{type}}","account_id":"{{AccountId}}","device_id":"{{deviceRingId}}","event_id":"{{id}}","event_time":"{{time}}"}""";
 
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(online))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(offline))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(Evt("device_online", "on-1", "2026-12-15T10:00:00Z")))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(Evt("device_offline", "off-1", "2026-12-15T11:00:00Z")))).StatusCode);
+        // A LATE online stamped 09:00 arrives last; must NOT flip current state.
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(Evt("device_online", "on-late", "2026-12-15T09:00:00Z")))).StatusCode);
 
-        // A LATE online event stamped 09:00 arrives last; it must NOT flip current
-        // state back to online (out-of-order must not corrupt current state).
-        var lateOnline = $$"""{"event_type":"device_online","device_id":"{{deviceRingId}}","event_id":"on-late","event_time":"2026-12-15T09:00:00Z"}""";
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(lateOnline))).StatusCode);
-
-        // Apply the enqueued side effects in delivery order.
         await factory.DrainOutboxAsync();
 
         var (sampleCount, lastOnline) = await factory.WithDbAsync(async db =>
@@ -193,60 +227,7 @@ public class RingWebhookEndpointTests
             return (count, device.LastOnlineState);
         });
 
-        Assert.Equal(3, sampleCount); // every webhook wrote a health sample
-        Assert.Equal(false, lastOnline); // still offline despite the late online event
-    }
-
-    [Fact]
-    public async Task Ingest_commits_event_and_outbox_but_no_side_effect_until_drained()
-    {
-        // Proves the transactional-outbox contract and crash recovery: after the
-        // HTTP 200, the event + a PENDING outbox row exist but NO alert yet. A
-        // crash here would leave exactly this state; the processor recovers it.
-        using var factory = new WebhookTestFactory();
-        var client = factory.CreateClient();
-        await SeedDeviceAsync(factory, MotionDeviceRingId);
-
-        var response = await client.SendAsync(SignedRequest(MotionBody("evt-crash-1")));
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-
-        var (events, pending, alertsBefore) = await factory.WithDbAsync(async db => (
-            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-crash-1"),
-            await db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null),
-            await db.Alerts.CountAsync()));
-
-        Assert.Equal(1, events);        // event committed
-        Assert.Equal(1, pending);       // outbox work recorded, still pending
-        Assert.Equal(0, alertsBefore);  // side effect NOT yet applied
-
-        // "Restart": the processor drains the pending outbox and applies it once.
-        var processed = await factory.DrainOutboxAsync();
-        Assert.Equal(1, processed);
-
-        var (alertsAfter, pendingAfter) = await factory.WithDbAsync(async db => (
-            await db.Alerts.CountAsync(),
-            await db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null)));
-
-        Assert.Equal(1, alertsAfter);   // recovered: exactly one alert
-        Assert.Equal(0, pendingAfter);  // nothing left pending
-    }
-
-    [Fact]
-    public async Task Duplicate_delivery_enqueues_no_second_outbox_row()
-    {
-        using var factory = new WebhookTestFactory();
-        var client = factory.CreateClient();
-        await SeedDeviceAsync(factory, MotionDeviceRingId);
-
-        var body = MotionBody("evt-dup-outbox");
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
-
-        var (events, outboxRows) = await factory.WithDbAsync(async db => (
-            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-dup-outbox"),
-            await db.WebhookOutbox.CountAsync()));
-
-        Assert.Equal(1, events);     // one event
-        Assert.Equal(1, outboxRows); // one outbox row — duplicate enqueued nothing
+        Assert.Equal(3, sampleCount);     // every webhook wrote a sample
+        Assert.False(lastOnline);         // still offline despite the late online event
     }
 }

@@ -105,6 +105,52 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
     /// fresh user+household, returns an authenticated client and the household id.
     /// Lets endpoint tests exercise [RequireSession]-protected routes.
     /// </summary>
+    /// <summary>
+    /// Seeds a household with an active Ring account link (so webhook
+    /// <c>account_id</c> resolves to it) and optionally a device. Returns the ids
+    /// so a test can build payloads that attribute correctly.
+    /// </summary>
+    public async Task<(Guid HouseholdId, Guid? DeviceId)> SeedLinkedHouseholdAsync(
+        string ringAccountId, string? ringDeviceId = null, string deviceName = "Front Door")
+    {
+        return await WithDbAsync(async db =>
+        {
+            var householdId = Guid.NewGuid();
+            db.Households.Add(new Watchdog.Core.Domain.Household
+            {
+                Id = householdId,
+                CreatedAt = Clock.UtcNow,
+            });
+            db.RingAccountLinks.Add(new Watchdog.Core.Domain.RingAccountLink
+            {
+                Id = Guid.NewGuid(),
+                HouseholdId = householdId,
+                RingAccountId = ringAccountId,
+                EncryptedAccessToken = "enc-access",
+                EncryptedRefreshToken = "enc-refresh",
+                TokenExpiresAt = Clock.UtcNow.AddHours(1),
+                LinkedAt = Clock.UtcNow,
+            });
+
+            Guid? deviceId = null;
+            if (ringDeviceId is not null)
+            {
+                deviceId = Guid.NewGuid();
+                db.Devices.Add(new Watchdog.Core.Domain.Device
+                {
+                    Id = deviceId.Value,
+                    HouseholdId = householdId,
+                    RingDeviceId = ringDeviceId,
+                    Name = deviceName,
+                    PowerType = Watchdog.Core.Domain.PowerType.Battery,
+                });
+            }
+
+            await db.SaveChangesAsync();
+            return (householdId, deviceId);
+        });
+    }
+
     public async Task<(HttpClient Client, Guid HouseholdId)> SignInNewHouseholdAsync(string email)
     {
         Guid householdId;

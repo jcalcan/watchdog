@@ -1,4 +1,3 @@
-using Watchdog.Api.Configuration;
 using Watchdog.Core.Linking;
 using Watchdog.Core.Webhooks;
 using Watchdog.Infrastructure;
@@ -51,17 +50,6 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     // provider must be registered outside Development or startup fails.
     builder.Services.AddIdentity(builder.Environment.IsDevelopment());
     builder.Services.AddScoped<Watchdog.Api.Auth.CurrentSession>();
-
-    // DEMO HOUSEHOLD: retired from normal request paths (Devices/RingAuth now use
-    // the session). Still used by the webhook controller until W3 wires account
-    // resolution. It is LOCAL-ONLY: startup fails if it is relied on in production.
-    if (!builder.Environment.IsDevelopment()
-        && string.Equals(Config("AllowDemoHousehold"), "true", StringComparison.OrdinalIgnoreCase))
-    {
-        throw new InvalidOperationException(
-            "AllowDemoHousehold must not be enabled outside Development.");
-    }
-    builder.Services.Configure<DemoHouseholdOptions>(builder.Configuration.GetSection("DemoHousehold"));
 
     builder.Services.AddLinkingAndDiscovery();
 

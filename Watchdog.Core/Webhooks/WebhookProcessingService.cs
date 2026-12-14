@@ -55,11 +55,15 @@ public sealed class WebhookProcessingService
     }
 
     /// <summary>
-    /// Ingests a verified delivery for a household. Caller MUST have verified the
-    /// HMAC over <paramref name="rawBody"/> before calling this.
+    /// Ingests a verified delivery. Caller MUST have verified the HMAC over
+    /// <paramref name="rawBody"/> first. The household is resolved from the
+    /// payload's <c>account_id</c> through the account links — NOT from any demo
+    /// household. Unknown account, unknown event type, and a device that is not
+    /// owned by the resolved household are all stored as audit-only rows (no
+    /// outbox, so no side effect) and acknowledged with 200.
     /// </summary>
     public async Task<WebhookResult> ProcessAsync(
-        Guid householdId, byte[] rawBody, CancellationToken cancellationToken = default)
+        byte[] rawBody, CancellationToken cancellationToken = default)
     {
         WebhookPayload? payload;
         try
@@ -77,28 +81,39 @@ public sealed class WebhookProcessingService
             return WebhookResult.Invalid;
         }
 
-        var eventType = payload.EventType;
-        if (!AcceptedTypes.Contains(eventType))
-        {
-            _logger.LogInformation("Ignoring unsupported webhook event type {EventType}", eventType);
-            return WebhookResult.IgnoredUnknownType;
-        }
-
         var now = _clock.UtcNow;
         var rawHash = HashRaw(rawBody);
         var providerEventId = DeriveProviderEventId(payload, rawHash);
+        var eventType = payload.EventType;
 
-        // Resolve the device (if the payload named one) so the stored event can
-        // reference it; the outbox processor uses event_type + device_id later.
+        // Unknown event type -> audit-only row, no side effect (W4).
+        if (!AcceptedTypes.Contains(eventType))
+        {
+            _logger.LogInformation("Storing unsupported webhook event type {EventType} as audit-only", eventType);
+            return await IngestAuditOnlyAsync(providerEventId, eventType, now, rawHash, cancellationToken);
+        }
+
+        // Resolve the household from the Ring account id (W3). No account match ->
+        // audit-only; never attribute to a demo household or touch another one.
+        var householdId = await _store.FindHouseholdByRingAccountIdAsync(payload.AccountId ?? string.Empty, cancellationToken);
+        if (householdId is null)
+        {
+            _logger.LogInformation("Webhook {EventType} for an unknown/unlinked account; audit-only.", eventType);
+            return await IngestAuditOnlyAsync(providerEventId, eventType, now, rawHash, cancellationToken);
+        }
+
+        // Resolve the device within THAT household. A device that is absent or
+        // belongs to a different household -> audit-only (ownership check).
         Device? device = null;
         if (!string.IsNullOrWhiteSpace(payload.DeviceId))
         {
-            device = await _store.FindDeviceByRingIdAsync(householdId, payload.DeviceId!, cancellationToken);
+            device = await _store.FindDeviceByRingIdAsync(householdId.Value, payload.DeviceId!, cancellationToken);
             if (device is null)
             {
                 _logger.LogInformation(
-                    "Webhook {EventType} referenced an unknown device for household {HouseholdId}",
-                    eventType, householdId);
+                    "Webhook {EventType} referenced a device not owned by the resolved household; audit-only.",
+                    eventType);
+                return await IngestAuditOnlyAsync(providerEventId, eventType, now, rawHash, cancellationToken);
             }
         }
 
@@ -114,7 +129,7 @@ public sealed class WebhookProcessingService
         };
 
         // One transaction: event + outbox. Duplicate => false, nothing enqueued.
-        var ingested = await _store.TryIngestAsync(webhookEvent, cancellationToken);
+        var ingested = await _store.TryIngestAsync(webhookEvent, enqueueOutbox: true, cancellationToken);
         if (!ingested)
         {
             _logger.LogInformation("Duplicate webhook delivery ignored (event already stored).");
@@ -122,6 +137,29 @@ public sealed class WebhookProcessingService
         }
 
         return WebhookResult.Stored;
+    }
+
+    /// <summary>
+    /// Stores a minimal audit-only event (event_type, provider_event_id,
+    /// received_at, raw_payload_hash) with NO outbox row, so no side effect runs.
+    /// Returns Duplicate for a repeat delivery, otherwise IgnoredUnknownType.
+    /// </summary>
+    private async Task<WebhookResult> IngestAuditOnlyAsync(
+        string providerEventId, string eventType, DateTimeOffset now, string rawHash,
+        CancellationToken cancellationToken)
+    {
+        var auditEvent = new WebhookEvent
+        {
+            Id = Guid.NewGuid(),
+            ProviderEventId = providerEventId,
+            EventType = eventType,
+            DeviceId = null,
+            ReceivedAt = now,
+            EventTimeUtc = null,
+            RawPayloadHash = rawHash,
+        };
+        var ingested = await _store.TryIngestAsync(auditEvent, enqueueOutbox: false, cancellationToken);
+        return ingested ? WebhookResult.IgnoredUnknownType : WebhookResult.Duplicate;
     }
 
     /// <summary>SHA-256 of the raw bytes (hex). Stored instead of the payload (privacy).</summary>

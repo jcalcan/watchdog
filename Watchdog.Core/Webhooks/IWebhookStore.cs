@@ -16,14 +16,21 @@ namespace Watchdog.Core.Webhooks;
 public interface IWebhookStore
 {
     /// <summary>
-    /// Inserts <paramref name="webhookEvent"/> AND a <see cref="WebhookOutbox"/>
-    /// row for it in a single transaction, relying on the UNIQUE index on
-    /// provider_event_id. Returns true if the pair was inserted, false if a
-    /// duplicate already existed (the unique violation is caught and treated as
-    /// success per the idempotency rule — nothing new is enqueued). Never throws
-    /// on a duplicate.
+    /// Inserts <paramref name="webhookEvent"/> in a single transaction. When
+    /// <paramref name="enqueueOutbox"/> is true a <see cref="WebhookOutbox"/> row
+    /// is inserted alongside it (so side effects run later); when false the event
+    /// is stored as an audit-only row with NO outbox work (used for unknown
+    /// account, foreign device, and unknown event type). Returns true if inserted,
+    /// false if a duplicate already existed (unique violation caught, treated as
+    /// success — nothing new is enqueued). Never throws on a duplicate.
     /// </summary>
-    Task<bool> TryIngestAsync(WebhookEvent webhookEvent, CancellationToken cancellationToken = default);
+    Task<bool> TryIngestAsync(WebhookEvent webhookEvent, bool enqueueOutbox, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Resolves the household linked to a Ring account id (an active, non-unlinked
+    /// link), or null when no household owns that account.
+    /// </summary>
+    Task<Guid?> FindHouseholdByRingAccountIdAsync(string ringAccountId, CancellationToken cancellationToken = default);
 
     /// <summary>Returns up to <paramref name="batchSize"/> unprocessed outbox rows (oldest first).</summary>
     Task<IReadOnlyList<WebhookOutbox>> GetPendingOutboxAsync(int batchSize, CancellationToken cancellationToken = default);
