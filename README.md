@@ -33,7 +33,7 @@ See [`.env.example`](.env.example) for the full list of names:
 
 - `RING_CLIENT_ID`
 - `RING_CLIENT_SECRET`
-- `RING_WEBHOOK_SECRET`
+- `RING_HMAC_SIGNATURE_KEY`
 - `DATABASE_URL`
 - `TOKEN_ENCRYPTION_KEY` (32-byte key, Base64 or 64 hex chars; required to encrypt Ring tokens at rest)
 - `APP_BASE_URL`
@@ -109,7 +109,7 @@ auth layer replaces this later; every endpoint already scopes by household id.
 
 `POST /webhooks/ring` receives Ring deliveries. The handler reads the RAW body
 bytes first, verifies the HMAC over those bytes (constant-time comparison,
-`RING_WEBHOOK_SECRET`) BEFORE parsing, and returns 401 storing nothing on a bad
+`RING_HMAC_SIGNATURE_KEY`) BEFORE parsing, and returns 401 storing nothing on a bad
 or missing signature. Only `motion_detected`, `button_press`, `device_online`,
 and `device_offline` are processed; unknown types return 200 and store nothing
 else. Each event is stored exactly once via the UNIQUE `provider_event_id` index,

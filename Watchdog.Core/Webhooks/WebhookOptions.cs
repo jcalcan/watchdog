@@ -30,7 +30,7 @@ public sealed class WebhookOptions
     public string SignatureEncoding { get; set; } = "hex";
 
     /// <summary>
-    /// The HMAC secret (RING_WEBHOOK_SECRET). Read from env/secret store; never
+    /// The HMAC secret (RING_HMAC_SIGNATURE_KEY). Read from env/secret store; never
     /// hardcoded. When absent the verifier rejects every request (fails closed).
     /// </summary>
     public string? Secret { get; set; }

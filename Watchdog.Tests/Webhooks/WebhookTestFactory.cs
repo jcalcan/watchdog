@@ -47,7 +47,7 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
         // DATABASE_URL just has to be non-empty; the DbContext is replaced below.
         builder.UseSetting("DATABASE_URL", "postgres://unused/replaced-by-sqlite");
         builder.UseSetting("TOKEN_ENCRYPTION_KEY", TestTokenKey);
-        builder.UseSetting("RING_WEBHOOK_SECRET", WebhookSecret);
+        builder.UseSetting("RING_HMAC_SIGNATURE_KEY", WebhookSecret);
         builder.UseSetting("Webhook:SignatureHeader", SignatureHeader);
         // Do not run the background poller timer during tests.
         builder.UseSetting("HealthPolling:Enabled", "false");

@@ -31,7 +31,7 @@ public sealed class WebhookSignatureVerifier
     public string ComputeSignature(ReadOnlySpan<byte> rawBody)
     {
         var secret = _options.Secret
-            ?? throw new InvalidOperationException("RING_WEBHOOK_SECRET is not configured.");
+            ?? throw new InvalidOperationException("RING_HMAC_SIGNATURE_KEY is not configured.");
         var mac = ComputeHmac(secret, rawBody);
         return Encode(mac, _options.SignatureEncoding);
     }

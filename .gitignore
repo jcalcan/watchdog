@@ -1,4 +1,11 @@
-.kiro/settings/
+# Ignore everything under .kiro/settings/ EXCEPT the MCP server config,
+# which is shared project config and contains no secrets. Re-include the
+# directory, ignore its contents, then un-ignore the one tracked file.
+.kiro/settings/*
+!.kiro/settings/mcp.json
+
+# macOS
+.DS_Store
 
 # .NET build artifacts
 bin/
