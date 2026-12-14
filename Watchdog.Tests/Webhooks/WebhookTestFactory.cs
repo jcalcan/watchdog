@@ -100,6 +100,30 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
         return await processor.RunOnceAsync();
     }
 
+    /// <summary>
+    /// Creates a signed-in session directly (bypassing the email round-trip) for a
+    /// fresh user+household, returns an authenticated client and the household id.
+    /// Lets endpoint tests exercise [RequireSession]-protected routes.
+    /// </summary>
+    public async Task<(HttpClient Client, Guid HouseholdId)> SignInNewHouseholdAsync(string email)
+    {
+        Guid householdId;
+        string rawSession;
+        using (var scope = Services.CreateScope())
+        {
+            var identity = scope.ServiceProvider.GetRequiredService<Watchdog.Core.Accounts.IdentityService>();
+            var store = scope.ServiceProvider.GetRequiredService<Watchdog.Core.Accounts.IIdentityStore>();
+            var (user, household) = await store.CreateUserWithHouseholdAsync(
+                Watchdog.Core.Accounts.IdentityService.Normalize(email), Clock.UtcNow);
+            householdId = household.Id;
+            (rawSession, _) = await identity.CreateSessionAsync(user.Id, household.Id, Clock.UtcNow);
+        }
+
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Add("Cookie", $"wd_session={rawSession}");
+        return (client, householdId);
+    }
+
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);

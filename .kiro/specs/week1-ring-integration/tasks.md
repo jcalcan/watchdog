@@ -113,10 +113,10 @@ Global test commands (.NET 8.0.428 installed and selected per `global.json`):
 ### H1-DECISION. Choose the Watchdog authentication method (blocker before H1 coding)
 
 - **Type:** decision task — no code. Produces a short ADR note in `docs/ring/` or the spec.
-- **Decide:** (a) **authentication method** — magic link, password, or external provider (e.g. Sign in with Apple/Google); (b) **account recovery** path for that method (e.g. magic-link re-send, password reset, provider-managed); (c) **household membership model** — single owner for Week 1, or multiple members per household (affects the `households`/owner schema and every per-household authorization check).
+- **RESOLVED (Dec 15):** (a) **authentication method = email magic link.** (b) **recovery = request another magic link** (no password to reset; the email inbox is the recovery factor). (c) **membership model = single owner per household for Week 1** (one `household_members` row, role `owner`; multi-member is a later extension, schema leaves room for it). Rationale: no password storage, minimal UX, fits the one-owner Watchdog household; `account_identifier` sent to Ring is derived from the signed-in owner's (masked) email.
 - **Why a blocker:** the method sets the session mechanism, the recovery flow, and how the masked `account_identifier` sent to Ring's claim is derived (Spec §13). Picking it mid-H1 would churn schema and the claim contract.
-- **Acceptance:** one option chosen for each of (a)/(b)/(c), recorded with a one-line rationale and the Week-1 scope boundary; H1 acceptance criteria updated to match before any H1 code.
-- **Deps:** none (can be decided now). **Blocks:** H1, L5, R1. **Ring cite:** `app_integrations.md` (account_identifier must come from the verified partner account, not the browser).
+- **Acceptance:** met — the three choices above are recorded; H1 criteria below reflect magic link + single-owner.
+- **Deps:** none. **Blocks:** H1, L5, R1. **Ring cite:** `app_integrations.md` (account_identifier must come from the verified partner account, not the browser).
 
 ### H1. Watchdog identity, sessions, household creation
 

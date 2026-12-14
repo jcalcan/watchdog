@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Watchdog.Core.Abstractions;
+using Watchdog.Core.Accounts;
 using Watchdog.Core.Dashboard;
 using Watchdog.Core.Discovery;
 using Watchdog.Core.Health;
@@ -8,6 +9,7 @@ using Watchdog.Core.Linking;
 using Watchdog.Core.Ring;
 using Watchdog.Core.Security;
 using Watchdog.Core.Webhooks;
+using Watchdog.Infrastructure.Accounts;
 using Watchdog.Infrastructure.Health;
 using Watchdog.Infrastructure.Persistence;
 using Watchdog.Infrastructure.Ring;
@@ -122,6 +124,37 @@ public static class InfrastructureServiceCollectionExtensions
     public static IServiceCollection AddDashboardQueries(this IServiceCollection services)
     {
         services.AddScoped<IDashboardQueries, EfDashboardQueries>();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the magic-link identity system: the store, the service, and an
+    /// email sender. When <paramref name="isDevelopment"/> is true (and no real
+    /// sender was already registered) the log-only dev sender is used. In a
+    /// non-development environment the caller MUST register a real
+    /// <see cref="IEmailSender"/> before calling this; otherwise startup fails
+    /// here so a misconfigured deploy never silently drops sign-in emails.
+    /// </summary>
+    public static IServiceCollection AddIdentity(this IServiceCollection services, bool isDevelopment)
+    {
+        services.AddScoped<IIdentityStore, EfIdentityStore>();
+        services.AddScoped<IdentityService>();
+
+        var emailAlreadyRegistered = services.Any(d => d.ServiceType == typeof(IEmailSender));
+        if (!emailAlreadyRegistered)
+        {
+            if (isDevelopment)
+            {
+                services.AddSingleton<IEmailSender, LogEmailSender>();
+            }
+            else
+            {
+                throw new InvalidOperationException(
+                    "No IEmailSender is configured. A real email provider must be registered " +
+                    "outside Development so magic-link sign-in emails are actually delivered. " +
+                    "The log-only dev sender is never used in production.");
+            }
+        }
         return services;
     }
 }

@@ -1,10 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-using Watchdog.Api.Configuration;
-using Watchdog.Core.Abstractions;
+using Watchdog.Api.Auth;
 using Watchdog.Core.Discovery;
-using Watchdog.Core.Domain;
 using Watchdog.Core.Linking;
 using Watchdog.Infrastructure.Persistence;
 
@@ -15,9 +12,10 @@ namespace Watchdog.Api.Controllers;
 /// logic lives in the Core services; this only translates HTTP to service calls
 /// and returns problem-details on failure.
 ///
-/// WEEK-1 SIMPLIFICATION: with no auth system yet, the acting household is the
-/// configured demo household. This is documented as a temporary shim, NOT a Ring
-/// assumption. Endpoints are still scoped by household id.
+/// The acting household comes from the authenticated session
+/// (<see cref="CurrentSession"/>) — no demo household. The OAuth callback itself
+/// is a top-level Ring redirect (GET) and is handled in the linking flow; the
+/// household it completes against is carried by the linking state, not the cookie.
 /// </summary>
 [ApiController]
 [Route("auth/ring")]
@@ -26,33 +24,29 @@ public sealed class RingAuthController : ControllerBase
     private readonly AccountLinkingService _linking;
     private readonly DeviceDiscoveryService _discovery;
     private readonly WatchdogDbContext _db;
-    private readonly IClock _clock;
-    private readonly DemoHouseholdOptions _demo;
+    private readonly CurrentSession _current;
     private readonly ILogger<RingAuthController> _logger;
 
     public RingAuthController(
         AccountLinkingService linking,
         DeviceDiscoveryService discovery,
         WatchdogDbContext db,
-        IClock clock,
-        IOptions<DemoHouseholdOptions> demo,
+        CurrentSession current,
         ILogger<RingAuthController> logger)
     {
         _linking = linking;
         _discovery = discovery;
         _db = db;
-        _clock = clock;
-        _demo = demo.Value;
+        _current = current;
         _logger = logger;
     }
 
-    /// <summary>Begins linking: redirects the user to Ring's authorization URL.</summary>
+    /// <summary>Begins linking: redirects the signed-in user to Ring's authorization URL.</summary>
     [HttpGet("start")]
+    [RequireSession]
     public async Task<IActionResult> Start(CancellationToken cancellationToken)
     {
-        var householdId = await ResolveHouseholdAsync(cancellationToken);
-        var result = await _linking.BeginLinkAsync(householdId, cancellationToken);
-        // Redirect the browser to Ring to authorize.
+        var result = await _linking.BeginLinkAsync(_current.HouseholdId, cancellationToken);
         return Redirect(result.AuthorizationUrl);
     }
 
@@ -68,7 +62,6 @@ public sealed class RingAuthController : ControllerBase
                 detail: "Both 'code' and 'state' are required on the callback.",
                 statusCode: StatusCodes.Status400BadRequest);
         }
-
         Guid householdId;
         try
         {
@@ -76,23 +69,22 @@ public sealed class RingAuthController : ControllerBase
         }
         catch (InvalidOperationException ex)
         {
-            // Invalid/expired/replayed state, or token exchange rejected.
             _logger.LogWarning("Ring callback rejected: {Message}", ex.Message);
             return Problem(
                 title: "OAuth linking failed",
                 detail: ex.Message,
                 statusCode: StatusCodes.Status400BadRequest);
         }
-
         var deviceCount = await _discovery.DiscoverAsync(householdId, cancellationToken);
         return Ok(new { linked = true, householdId, discoveredDevices = deviceCount });
     }
 
     /// <summary>Unlinks the household's Ring account: clears tokens and stops polling.</summary>
     [HttpPost("unlink")]
+    [RequireSession]
     public async Task<IActionResult> Unlink(CancellationToken cancellationToken)
     {
-        var householdId = await ResolveHouseholdAsync(cancellationToken);
+        var householdId = _current.HouseholdId;
         var link = await _db.RingAccountLinks
             .FirstOrDefaultAsync(l => l.HouseholdId == householdId, cancellationToken);
         if (link is null)
@@ -104,24 +96,7 @@ public sealed class RingAuthController : ControllerBase
                 Status = StatusCodes.Status404NotFound,
             });
         }
-
         await _linking.UnlinkAsync(link.Id, cancellationToken);
         return Ok(new { unlinked = true, householdId });
-    }
-
-    /// <summary>
-    /// WEEK-1 SIMPLIFICATION: resolve (and lazily create) the configured demo
-    /// household. Replaced by a real auth-derived household in a later week.
-    /// </summary>
-    private async Task<Guid> ResolveHouseholdAsync(CancellationToken cancellationToken)
-    {
-        var id = _demo.HouseholdId;
-        var exists = await _db.Households.AnyAsync(h => h.Id == id, cancellationToken);
-        if (!exists)
-        {
-            _db.Households.Add(new Household { Id = id, CreatedAt = _clock.UtcNow });
-            await _db.SaveChangesAsync(cancellationToken);
-        }
-        return id;
     }
 }

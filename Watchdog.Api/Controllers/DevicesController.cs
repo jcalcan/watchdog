@@ -1,11 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
-using Watchdog.Api.Configuration;
-using Watchdog.Core.Abstractions;
+using Watchdog.Api.Auth;
 using Watchdog.Core.Dashboard;
-using Watchdog.Core.Domain;
-using Watchdog.Infrastructure.Persistence;
 
 namespace Watchdog.Api.Controllers;
 
@@ -14,36 +9,28 @@ namespace Watchdog.Api.Controllers;
 /// through <see cref="IDashboardQueries"/>, which scopes EVERY query by
 /// household_id. Cross-household access is a security bug, not a feature.
 ///
-/// WEEK-1 SIMPLIFICATION: the acting household is the configured demo household
-/// until real auth exists. Documented shim, not a Ring assumption.
+/// The acting household comes from the authenticated session
+/// (<see cref="CurrentSession"/>); there is no demo household on this path.
 /// </summary>
 [ApiController]
 [Route("api/devices")]
+[RequireSession]
 public sealed class DevicesController : ControllerBase
 {
     private readonly IDashboardQueries _queries;
-    private readonly WatchdogDbContext _db;
-    private readonly IClock _clock;
-    private readonly DemoHouseholdOptions _demo;
+    private readonly CurrentSession _current;
 
-    public DevicesController(
-        IDashboardQueries queries,
-        WatchdogDbContext db,
-        IClock clock,
-        IOptions<DemoHouseholdOptions> demo)
+    public DevicesController(IDashboardQueries queries, CurrentSession current)
     {
         _queries = queries;
-        _db = db;
-        _clock = clock;
-        _demo = demo.Value;
+        _current = current;
     }
 
     /// <summary>Lists the household's devices with online state and latest battery.</summary>
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken cancellationToken)
     {
-        var householdId = await ResolveHouseholdAsync(cancellationToken);
-        var devices = await _queries.GetDevicesAsync(householdId, cancellationToken);
+        var devices = await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken);
         return Ok(devices);
     }
 
@@ -55,8 +42,7 @@ public sealed class DevicesController : ControllerBase
         [FromQuery] DateTimeOffset? to,
         CancellationToken cancellationToken)
     {
-        var householdId = await ResolveHouseholdAsync(cancellationToken);
-        var samples = await _queries.GetDeviceHealthAsync(householdId, id, from, to, cancellationToken);
+        var samples = await _queries.GetDeviceHealthAsync(_current.HouseholdId, id, from, to, cancellationToken);
         if (samples is null)
         {
             // Device not found in this household: do not reveal other households' ids.
@@ -68,17 +54,5 @@ public sealed class DevicesController : ControllerBase
             });
         }
         return Ok(samples);
-    }
-
-    private async Task<Guid> ResolveHouseholdAsync(CancellationToken cancellationToken)
-    {
-        var id = _demo.HouseholdId;
-        var exists = await _db.Households.AnyAsync(h => h.Id == id, cancellationToken);
-        if (!exists)
-        {
-            _db.Households.Add(new Household { Id = id, CreatedAt = _clock.UtcNow });
-            await _db.SaveChangesAsync(cancellationToken);
-        }
-        return id;
     }
 }

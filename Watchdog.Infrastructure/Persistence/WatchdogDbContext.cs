@@ -17,6 +17,10 @@ public class WatchdogDbContext : DbContext
     }
 
     public DbSet<Household> Households => Set<Household>();
+    public DbSet<User> Users => Set<User>();
+    public DbSet<HouseholdMember> HouseholdMembers => Set<HouseholdMember>();
+    public DbSet<MagicLinkToken> MagicLinkTokens => Set<MagicLinkToken>();
+    public DbSet<UserSession> UserSessions => Set<UserSession>();
     public DbSet<RingAccountLink> RingAccountLinks => Set<RingAccountLink>();
     public DbSet<RingLinkState> RingLinkStates => Set<RingLinkState>();
     public DbSet<Device> Devices => Set<Device>();
@@ -37,6 +41,10 @@ public class WatchdogDbContext : DbContext
         var isNpgsql = Database.IsNpgsql();
 
         modelBuilder.ApplyConfiguration(new HouseholdConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new UserConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new HouseholdMemberConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new MagicLinkTokenConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new UserSessionConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new RingAccountLinkConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new RingLinkStateConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new DeviceConfiguration(isNpgsql));

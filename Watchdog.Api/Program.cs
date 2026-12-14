@@ -47,7 +47,20 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
         o.AppBaseUrl = Config("APP_BASE_URL");
     });
 
-    // WEEK-1 SIMPLIFICATION: single demo household until a real auth system exists.
+    // Identity (email magic link). Email sender: log-only in Development; a real
+    // provider must be registered outside Development or startup fails.
+    builder.Services.AddIdentity(builder.Environment.IsDevelopment());
+    builder.Services.AddScoped<Watchdog.Api.Auth.CurrentSession>();
+
+    // DEMO HOUSEHOLD: retired from normal request paths (Devices/RingAuth now use
+    // the session). Still used by the webhook controller until W3 wires account
+    // resolution. It is LOCAL-ONLY: startup fails if it is relied on in production.
+    if (!builder.Environment.IsDevelopment()
+        && string.Equals(Config("AllowDemoHousehold"), "true", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException(
+            "AllowDemoHousehold must not be enabled outside Development.");
+    }
     builder.Services.Configure<DemoHouseholdOptions>(builder.Configuration.GetSection("DemoHousehold"));
 
     builder.Services.AddLinkingAndDiscovery();
@@ -96,6 +109,13 @@ if (app.Environment.IsDevelopment())
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseHttpsRedirection();
+
+// Resolve the session cookie into CurrentSession before controllers run.
+// Only active when persistence (and thus identity) is wired.
+if (!string.IsNullOrWhiteSpace(databaseUrl))
+{
+    app.UseMiddleware<Watchdog.Api.Auth.SessionMiddleware>();
+}
 
 app.MapControllers();
 

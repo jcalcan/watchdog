@@ -1,0 +1,50 @@
+using Watchdog.Core.Accounts;
+
+namespace Watchdog.Tests.Support;
+
+/// <summary>
+/// Test <see cref="IEmailSender"/> that captures sent magic-link URLs instead of
+/// sending email, so a test can extract the raw token from the link and complete
+/// the sign-in deterministically. Insertion order is preserved so "last token"
+/// is genuinely the most recent link.
+/// </summary>
+public sealed class CapturingEmailSender : IEmailSender
+{
+    private readonly object _gate = new();
+    private readonly List<(string Email, string Url)> _sent = new();
+
+    public IReadOnlyList<(string Email, string Url)> Sent
+    {
+        get { lock (_gate) { return _sent.ToList(); } }
+    }
+
+    public Task SendMagicLinkAsync(string toEmail, string magicLinkUrl, CancellationToken cancellationToken = default)
+    {
+        lock (_gate) { _sent.Add((toEmail, magicLinkUrl)); }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Returns the raw token from the most recent link sent to an email, or null.</summary>
+    public string? LastTokenFor(string email)
+    {
+        var normalized = IdentityService.Normalize(email);
+        var match = Sent
+            .Where(s => s.Email == normalized)
+            .Select(s => s.Url)
+            .LastOrDefault();
+        if (match is null)
+        {
+            return null;
+        }
+        var uri = new Uri(match);
+        foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = pair.Split('=', 2);
+            if (kv.Length == 2 && kv[0] == "token")
+            {
+                return Uri.UnescapeDataString(kv[1]);
+            }
+        }
+        return null;
+    }
+}
