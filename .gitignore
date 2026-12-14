@@ -7,6 +7,11 @@
 # macOS
 .DS_Store
 
+# Local secrets — never commit. .env.example (names only) stays tracked.
+.env
+.env.local
+.tmp_pgpw
+
 # .NET build artifacts
 bin/
 obj/

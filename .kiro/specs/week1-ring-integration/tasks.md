@@ -51,15 +51,14 @@ Global test commands (.NET 8.0.428 installed and selected per `global.json`):
 
 ### B2. Stand up local PostgreSQL and run migrations
 
-- **Files:** `docker-compose.yml` (new, optional path) and/or `docs/ring/` or `README` note for the non-Docker path; `.env` (local, untracked) for `DATABASE_URL`; no app-code change.
-- **Preflight (run and record results):**
-  1. `docker --version` and `docker info` — is Docker installed and the daemon running?
-  2. `dotnet ef --version` — is the EF Core CLI available? If not, `dotnet tool install --global dotnet-ef --version 8.*` (tool install, not app code), then confirm it's on `PATH`.
-  3. `psql --version` / check for a local/Homebrew Postgres — is a non-Docker instance already present?
-- **Two supported local Postgres paths (pick based on preflight):**
-  - **Docker path:** `docker compose up -d db` starts Postgres 16; `DATABASE_URL=postgres://watchdog:watchdog@localhost:5432/watchdog`.
-  - **Non-Docker path (no Docker/daemon):** Homebrew `brew install postgresql@16 && brew services start postgresql@16`, then `createdb watchdog` and a `watchdog` role; same `DATABASE_URL` shape. Document both so a machine without Docker is not blocked.
-- **Acceptance:** `dotnet ef database update` applies `InitialSchema` + `AddRingLinkStates` to the chosen local Postgres; app starts with `DATABASE_URL` set; `/health/ready` returns healthy. (Spec §21.) Preflight outcomes (Docker yes/no, dotnet-ef yes/no, which path chosen) recorded in `audit.md`.
+- **Files:** local `.env` (untracked) or user-secrets for `DATABASE_URL`; no app-code change.
+- **Decision (confirmed Dec 14):** use **Homebrew PostgreSQL 17.4** for local Watchdog development. Do not install PostgreSQL 16 and do not use Docker Compose locally (Docker daemon is not running on this Intel Mac; Homebrew Postgres 17.4 is already installed and live). Preflight results recorded in `audit.md`.
+- **Steps:**
+  1. Install the EF CLI: `dotnet tool install --global dotnet-ef --version 8.*`; confirm on `PATH`.
+  2. `brew services start postgresql@17` so it survives reboot (it was running outside brew services at preflight).
+  3. Create a dedicated `watchdog` database and `watchdog` role — **never drop or reset an existing database**.
+  4. Store `DATABASE_URL` only in a local untracked `.env` or user-secrets; never print or commit its value.
+- **Acceptance:** `dotnet ef database update` applies `InitialSchema` + `AddRingLinkStates` to the `watchdog` database; app starts with `DATABASE_URL` set; `/health/live` and `/health/ready` return healthy.
 - **Test:** `dotnet ef database update --project Watchdog.Infrastructure --startup-project Watchdog.Api`; then `curl -fsS localhost:<port>/health/ready`.
 - **Deps:** B1. **Ring cite:** none.
 
