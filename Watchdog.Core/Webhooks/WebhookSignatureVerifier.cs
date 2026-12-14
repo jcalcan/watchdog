@@ -76,7 +76,8 @@ public sealed class WebhookSignatureVerifier
             "HMACSHA256" => new HMACSHA256(key),
             "HMACSHA1" => new HMACSHA1(key),
             "HMACSHA512" => new HMACSHA512(key),
-            // TODO(ring-docs): confirm Ring's algorithm; default to SHA-256.
+            // Ring uses HMAC-SHA256 (notifications.md). The default matches; the
+            // other cases stay configurable in case Ring ever changes it.
             _ => new HMACSHA256(key),
         };
         return hmac.ComputeHash(rawBody.ToArray());

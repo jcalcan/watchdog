@@ -30,7 +30,8 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
     private const string TestTokenKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
     public const string WebhookSecret = "test-webhook-secret-value";
-    public const string SignatureHeader = "X-Ring-Signature";
+    // Ring's documented header (notifications.md). Matches the WebhookOptions default.
+    public const string SignatureHeader = "X-Signature";
 
     private readonly SqliteConnection _connection;
     public FakeClock Clock { get; } = new(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));

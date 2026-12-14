@@ -53,9 +53,10 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     builder.Services.AddLinkingAndDiscovery();
 
     // Webhook verification + processing. The HMAC secret comes from
-    // RING_HMAC_SIGNATURE_KEY (env); the signature header name and algorithm are
-    // undocumented Ring details bound from the Webhook config section with
-    // placeholder defaults (see WebhookOptions TODO(ring-docs)).
+    // RING_HMAC_SIGNATURE_KEY (env). The signature header (X-Signature), algorithm
+    // (HMAC-SHA256), and encoding (hex) are confirmed against Ring docs and bound
+    // from the Webhook config section (see WebhookOptions); config lets them be
+    // overridden without a code change.
     builder.Services.Configure<WebhookOptions>(o =>
     {
         builder.Configuration.GetSection(WebhookOptions.SectionName).Bind(o);

@@ -3,34 +3,42 @@ namespace Watchdog.Core.Webhooks;
 /// <summary>
 /// Configuration for verifying and parsing Ring webhook deliveries.
 ///
-/// IMPORTANT (see SKILL.md "Unknown Ring details - never invent them"): the
-/// exact HTTP header that carries the HMAC signature and the exact HMAC
-/// algorithm Ring uses are NOT documented in this workspace. Both are behind
-/// config with a placeholder default so the mock/tests run; they MUST be
-/// confirmed against the official Ring Partner API docs before go-live.
+/// The signature header, HMAC algorithm, and encoding are confirmed against the
+/// Ring Partner API documentation (Ring Appstore Knowledge MCP:
+/// amazon_vision_api/notifications.md, "Webhook Authentication & Verification"):
+/// Ring sends an <c>X-Signature</c> header whose value is
+/// <c>sha256=&lt;lowercase hex&gt;</c>, computed as
+/// <c>HMAC-SHA256(signing_key_as_utf8_bytes, raw_body_bytes)</c>. They remain in
+/// config (not hardcoded) so a future Ring change is an override, not a code edit.
 /// </summary>
 public sealed class WebhookOptions
 {
     public const string SectionName = "Webhook";
 
-    // TODO(ring-docs): confirm the exact request header name Ring uses to carry
-    // the webhook HMAC signature. Needed doc: Ring Partner API
-    // "Webhooks / Signing & verifying deliveries". The value below is a
-    // documented-in-code PLACEHOLDER used only so the mock/tests can sign and
-    // verify a request; it is NOT a real Ring header name.
-    public string SignatureHeader { get; set; } = "X-Ring-Signature";
+    /// <summary>
+    /// Header carrying the webhook HMAC signature. Ring uses <c>X-Signature</c>
+    /// (Ring cite: notifications.md — "an HMAC-SHA256 signature in the
+    /// <c>X-Signature</c> header"). The value is <c>sha256=&lt;hex&gt;</c>; the
+    /// verifier tolerates and strips the <c>sha256=</c> prefix.
+    /// </summary>
+    public string SignatureHeader { get; set; } = "X-Signature";
 
-    // TODO(ring-docs): confirm the exact HMAC algorithm (e.g. HMAC-SHA256) and
-    // the signature ENCODING (hex vs base64) Ring uses. Needed doc: Ring Partner
-    // API "Webhooks / Signing & verifying deliveries". "HMACSHA256" + hex is a
-    // placeholder following common webhook conventions; confirm before go-live.
+    /// <summary>
+    /// HMAC algorithm. Ring uses HMAC-SHA256 (Ring cite: notifications.md —
+    /// signature = "sha256=" + hex(HMAC-SHA256(signing_key_as_utf8, raw_body))).
+    /// </summary>
     public string HmacAlgorithm { get; set; } = "HMACSHA256";
 
-    /// <summary>Signature encoding on the wire: "hex" or "base64". Placeholder: hex.</summary>
+    /// <summary>
+    /// Signature encoding on the wire. Ring uses lowercase hex (Ring cite:
+    /// notifications.md — "Lowercase hex string prefixed with <c>sha256=</c>").
+    /// </summary>
     public string SignatureEncoding { get; set; } = "hex";
 
     /// <summary>
-    /// The HMAC secret (RING_HMAC_SIGNATURE_KEY). Read from env/secret store; never
+    /// The HMAC signing key (RING_HMAC_SIGNATURE_KEY). The key is used as its
+    /// UTF-8 bytes, not Base64-decoded (Ring cite: notifications.md — "use the key
+    /// string as-is — do not Base64-decode it"). Read from env/secret store; never
     /// hardcoded. When absent the verifier rejects every request (fails closed).
     /// </summary>
     public string? Secret { get; set; }
