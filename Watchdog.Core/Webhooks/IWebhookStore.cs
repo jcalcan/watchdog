@@ -44,6 +44,20 @@ public interface IWebhookStore
     /// <summary>Resolves the household that owns a device id, or null if not ours.</summary>
     Task<Device?> FindDeviceByIdAsync(Guid deviceId, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Handles an integration removal for a household: deletes the Ring tokens and
+    /// marks the link unlinked so polling stops. Idempotent.
+    /// </summary>
+    Task RemoveIntegrationAsync(Guid householdId, DateTimeOffset now, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Records subscription state for a household from a subscription webhook.
+    /// Stores state only (no paid gate). Idempotent per household.
+    /// </summary>
+    Task UpsertSubscriptionStateAsync(
+        Guid householdId, string status, string? subType, string? planId, DateTimeOffset? expiresAt,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Adds a health sample (pending until <see cref="SaveChangesAsync"/>).</summary>
     void AddHealthSample(HealthSample sample);
 

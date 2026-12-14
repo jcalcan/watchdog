@@ -25,6 +25,16 @@ public class Subscription
     /// <summary>True when the founding-offer price applies.</summary>
     public bool FoundingOffer { get; set; }
 
+    // --- Verified subscription_activated fields (notifications/subscription_activated.md) ---
+    /// <summary>Directed subscription id (payload data.attributes.source_id).</summary>
+    public string? SourceId { get; set; }
+    /// <summary>"paid" or "trial" (payload sub_type).</summary>
+    public string? SubType { get; set; }
+    /// <summary>Plan UUID; present for paid, null for trials (payload plan_id).</summary>
+    public string? PlanId { get; set; }
+    /// <summary>Billing-cycle / trial end (payload expires_at).</summary>
+    public DateTimeOffset? ExpiresAt { get; set; }
+
     // Navigation
     public Household? Household { get; set; }
 }

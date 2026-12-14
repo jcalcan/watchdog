@@ -255,4 +255,122 @@ public class RingWebhookEndpointTests
         Assert.Equal(3, sampleCount);     // every webhook wrote a sample
         Assert.False(lastOnline);         // still offline despite the late online event
     }
+
+    [Fact]
+    public async Task Button_press_creates_one_alert_ranked_above_motion()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        var body = $$"""{"event_type":"button_press","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-button","event_time":"2026-12-15T10:00:00Z"}""";
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var alert = await factory.WithDbAsync(db => db.Alerts.SingleAsync());
+        Assert.Equal("button_press", alert.ReasonCodes);
+        Assert.Equal(1.0, alert.Score); // button ranked above motion (0.5)
+    }
+
+    [Fact]
+    public async Task Motion_unknown_subtype_is_preserved_in_alert()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        // A sub_type we do not recognize must be passed through, not dropped.
+        var body = $$"""{"event_type":"motion_detected","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-subtype","sub_type":"spaceship","event_time":"2026-12-15T10:00:00Z"}""";
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var (storedSubType, reason) = await factory.WithDbAsync(async db =>
+        {
+            var evt = await db.WebhookEvents.SingleAsync(e => e.ProviderEventId == "evt-subtype");
+            var alert = await db.Alerts.SingleAsync();
+            return (evt.SubType, alert.ReasonCodes);
+        });
+
+        Assert.Equal("spaceship", storedSubType);              // preserved on the event
+        Assert.Equal("motion_detected:spaceship", reason);     // carried into the alert
+    }
+
+    [Fact]
+    public async Task App_integration_removed_deletes_tokens_and_stops_polling()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        var body = $$"""{"event_type":"app_integration_removed","account_id":"{{AccountId}}","event_id":"evt-removed"}""";
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var link = await factory.WithDbAsync(db =>
+            db.RingAccountLinks.SingleAsync(l => l.RingAccountId == AccountId));
+        Assert.NotNull(link.UnlinkedAt);                 // polling stops (link unlinked)
+        Assert.Equal(string.Empty, link.EncryptedAccessToken);  // tokens deleted
+        Assert.Equal(string.Empty, link.EncryptedRefreshToken);
+    }
+
+    [Fact]
+    public async Task Subscription_activated_then_deactivated_stores_state_only()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        var (householdId, _) = await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        var activated = $$"""{"event_type":"subscription_activated","account_id":"{{AccountId}}","event_id":"evt-sub-on","sub_type":"paid"}""";
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(activated))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var afterActivate = await factory.WithDbAsync(db =>
+            db.Subscriptions.SingleAsync(s => s.HouseholdId == householdId));
+        Assert.Equal("active", afterActivate.Status);
+        Assert.Equal("paid", afterActivate.SubType);
+
+        var deactivated = $$"""{"event_type":"subscription_deactivated","account_id":"{{AccountId}}","event_id":"evt-sub-off","sub_type":"paid"}""";
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(deactivated))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var afterDeactivate = await factory.WithDbAsync(db =>
+            db.Subscriptions.SingleAsync(s => s.HouseholdId == householdId));
+        Assert.Equal("inactive", afterDeactivate.Status); // state only; no paid gate anywhere
+    }
+
+    [Fact]
+    public async Task Contact_sensor_event_is_stored_under_contact_scope_no_alert()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId, "Front Door Sensor");
+
+        var body = $$"""{"event_type":"contact_sensor_faulted","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-contact","event_time":"2026-12-15T10:00:00Z"}""";
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var (events, alerts) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-contact"),
+            await db.Alerts.CountAsync()));
+        Assert.Equal(1, events); // stored (contact scope active)
+        Assert.Equal(0, alerts); // no alert in Week 1
+    }
+
+    [Fact]
+    public async Task Duplicate_delivery_enqueues_no_second_outbox_row()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        var body = MotionBody("evt-dup-outbox");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+
+        var (events, outboxRows) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-dup-outbox"),
+            await db.WebhookOutbox.CountAsync()));
+        Assert.Equal(1, events);
+        Assert.Equal(1, outboxRows);
+    }
 }

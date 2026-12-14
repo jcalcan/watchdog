@@ -37,10 +37,29 @@ public enum WebhookResult
 /// </summary>
 public sealed class WebhookProcessingService
 {
-    private static readonly HashSet<string> AcceptedTypes = new(StringComparer.Ordinal)
+    /// <summary>
+    /// Device-scoped events: require a device owned by the resolved household.
+    /// Contact-sensor events are included per the approved scope decision
+    /// (Cameras and Doorbells + Sensors → contact sensor only).
+    /// </summary>
+    private static readonly HashSet<string> DeviceScopedTypes = new(StringComparer.Ordinal)
     {
         "motion_detected", "button_press", "device_online", "device_offline",
+        "contact_sensor_faulted", "contact_sensor_cleared",
     };
+
+    /// <summary>
+    /// Account-scoped events: attributed to the household via account_id, no
+    /// device required. Integration removal and subscription state changes.
+    /// </summary>
+    private static readonly HashSet<string> AccountScopedTypes = new(StringComparer.Ordinal)
+    {
+        "app_integration_removed", "app_integration_added",
+        "subscription_activated", "subscription_deactivated",
+    };
+
+    private static bool IsAccepted(string eventType) =>
+        DeviceScopedTypes.Contains(eventType) || AccountScopedTypes.Contains(eventType);
 
     private readonly IWebhookStore _store;
     private readonly IClock _clock;
@@ -87,7 +106,7 @@ public sealed class WebhookProcessingService
         var eventType = payload.EventType;
 
         // Unknown event type -> audit-only row, no side effect (W4).
-        if (!AcceptedTypes.Contains(eventType))
+        if (!IsAccepted(eventType))
         {
             _logger.LogInformation("Storing unsupported webhook event type {EventType} as audit-only", eventType);
             return await IngestAuditOnlyAsync(providerEventId, eventType, now, rawHash, cancellationToken);
@@ -102,12 +121,16 @@ public sealed class WebhookProcessingService
             return await IngestAuditOnlyAsync(providerEventId, eventType, now, rawHash, cancellationToken);
         }
 
-        // Resolve the device within THAT household. A device that is absent or
-        // belongs to a different household -> audit-only (ownership check).
-        Device? device = null;
-        if (!string.IsNullOrWhiteSpace(payload.DeviceId))
+        Guid? deviceId = null;
+        if (DeviceScopedTypes.Contains(eventType))
         {
-            device = await _store.FindDeviceByRingIdAsync(householdId.Value, payload.DeviceId!, cancellationToken);
+            // Device-scoped: the device must belong to the resolved household.
+            // Absent/foreign device -> audit-only (ownership check).
+            if (string.IsNullOrWhiteSpace(payload.DeviceId))
+            {
+                return await IngestAuditOnlyAsync(providerEventId, eventType, now, rawHash, cancellationToken);
+            }
+            var device = await _store.FindDeviceByRingIdAsync(householdId.Value, payload.DeviceId!, cancellationToken);
             if (device is null)
             {
                 _logger.LogInformation(
@@ -115,16 +138,20 @@ public sealed class WebhookProcessingService
                     eventType);
                 return await IngestAuditOnlyAsync(providerEventId, eventType, now, rawHash, cancellationToken);
             }
+            deviceId = device.Id;
         }
+        // Account-scoped events (integration/subscription) carry no device.
 
         var webhookEvent = new WebhookEvent
         {
             Id = Guid.NewGuid(),
             ProviderEventId = providerEventId,
             EventType = eventType,
-            DeviceId = device?.Id,
+            DeviceId = deviceId,
+            HouseholdId = householdId,
             ReceivedAt = now,
             EventTimeUtc = payload.EventTimeUtc,
+            SubType = payload.SubType,
             RawPayloadHash = rawHash,
         };
 

@@ -76,7 +76,41 @@ public sealed class WebhookOutboxProcessor
 
     private async Task ApplySideEffectsAsync(WebhookEvent evt, CancellationToken cancellationToken)
     {
-        // Events with no resolved device carry no device-scoped side effect.
+        // Account-scoped side effects first: these use the event's household and
+        // carry no device.
+        switch (evt.EventType)
+        {
+            case "app_integration_removed":
+                if (evt.HouseholdId is not null)
+                {
+                    await _store.RemoveIntegrationAsync(evt.HouseholdId.Value, _clock.UtcNow, cancellationToken);
+                }
+                return;
+
+            case "app_integration_added":
+                // Informational: link already exists from the OAuth flow. No-op.
+                return;
+
+            case "subscription_activated":
+                if (evt.HouseholdId is not null)
+                {
+                    await _store.UpsertSubscriptionStateAsync(
+                        evt.HouseholdId.Value, status: "active",
+                        subType: evt.SubType, planId: null, expiresAt: null, cancellationToken);
+                }
+                return;
+
+            case "subscription_deactivated":
+                if (evt.HouseholdId is not null)
+                {
+                    await _store.UpsertSubscriptionStateAsync(
+                        evt.HouseholdId.Value, status: "inactive",
+                        subType: evt.SubType, planId: null, expiresAt: null, cancellationToken);
+                }
+                return;
+        }
+
+        // Device-scoped side effects: no resolved device => nothing to do.
         if (evt.DeviceId is null)
         {
             return;
@@ -131,6 +165,12 @@ public sealed class WebhookOutboxProcessor
                     return;
                 }
 
+                // Reason codes carry the event type and the preserved sub_type
+                // (e.g. "motion_detected:human"), including unknown sub_types.
+                var reason = string.IsNullOrWhiteSpace(evt.SubType)
+                    ? evt.EventType
+                    : $"{evt.EventType}:{evt.SubType}";
+
                 // Exactly one alert per event; the UNIQUE webhook_event_id index
                 // backs this even under a re-run.
                 await _store.TryInsertAlertAsync(new Alert
@@ -141,11 +181,18 @@ public sealed class WebhookOutboxProcessor
                     WebhookEventId = evt.Id,
                     // Week-1 placeholder ranking: button_press ranks above motion.
                     Score = evt.EventType == "button_press" ? 1.0 : 0.5,
-                    ReasonCodes = evt.EventType,
+                    ReasonCodes = reason,
                     CreatedAt = evt.ReceivedAt,
                 }, cancellationToken);
                 break;
             }
+
+            // Contact-sensor events are accepted under the contact-sensor scope and
+            // stored (with sub_type preserved). Week 1 records them without an alert
+            // or health sample; richer handling arrives with the Sensors work.
+            case "contact_sensor_faulted":
+            case "contact_sensor_cleared":
+                break;
         }
     }
 }

@@ -101,6 +101,46 @@ public sealed class EfWebhookStore : IWebhookStore
         Guid deviceId, CancellationToken cancellationToken = default) =>
         await _db.Devices.FirstOrDefaultAsync(d => d.Id == deviceId, cancellationToken);
 
+    public async Task RemoveIntegrationAsync(Guid householdId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var links = await _db.RingAccountLinks
+            .Where(l => l.HouseholdId == householdId && l.UnlinkedAt == null)
+            .ToListAsync(cancellationToken);
+        foreach (var link in links)
+        {
+            // Delete tokens and mark unlinked so health polling skips this link.
+            link.EncryptedAccessToken = string.Empty;
+            link.EncryptedRefreshToken = string.Empty;
+            link.UnlinkedAt = now;
+        }
+        if (links.Count > 0)
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    public async Task UpsertSubscriptionStateAsync(
+        Guid householdId, string status, string? subType, string? planId, DateTimeOffset? expiresAt,
+        CancellationToken cancellationToken = default)
+    {
+        var sub = await _db.Subscriptions.FirstOrDefaultAsync(s => s.HouseholdId == householdId, cancellationToken);
+        if (sub is null)
+        {
+            sub = new Subscription
+            {
+                Id = Guid.NewGuid(),
+                HouseholdId = householdId,
+                Plan = string.Empty,
+            };
+            _db.Subscriptions.Add(sub);
+        }
+        sub.Status = status;
+        sub.SubType = subType;
+        sub.PlanId = planId;
+        sub.ExpiresAt = expiresAt;
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
     public void AddHealthSample(HealthSample sample) => _db.HealthSamples.Add(sample);
 
     public async Task<bool> TryInsertAlertAsync(Alert alert, CancellationToken cancellationToken = default)

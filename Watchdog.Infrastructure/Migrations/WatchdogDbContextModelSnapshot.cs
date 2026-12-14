@@ -422,6 +422,10 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("current_period_end");
 
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("expires_at");
+
                     b.Property<bool>("FoundingOffer")
                         .HasColumnType("boolean")
                         .HasColumnName("founding_offer");
@@ -435,14 +439,26 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("text")
                         .HasColumnName("plan");
 
+                    b.Property<string>("PlanId")
+                        .HasColumnType("text")
+                        .HasColumnName("plan_id");
+
                     b.Property<int>("PriceCents")
                         .HasColumnType("integer")
                         .HasColumnName("price_cents");
+
+                    b.Property<string>("SourceId")
+                        .HasColumnType("text")
+                        .HasColumnName("source_id");
 
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("status");
+
+                    b.Property<string>("SubType")
+                        .HasColumnType("text")
+                        .HasColumnName("sub_type");
 
                     b.HasKey("Id");
 
@@ -542,6 +558,10 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("text")
                         .HasColumnName("event_type");
 
+                    b.Property<Guid?>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
                     b.Property<DateTimeOffset?>("ProcessedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("processed_at");
@@ -558,6 +578,10 @@ namespace Watchdog.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("ReceivedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("received_at");
+
+                    b.Property<string>("SubType")
+                        .HasColumnType("text")
+                        .HasColumnName("sub_type");
 
                     b.HasKey("Id");
 

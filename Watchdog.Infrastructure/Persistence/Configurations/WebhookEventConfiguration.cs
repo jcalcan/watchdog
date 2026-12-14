@@ -19,8 +19,10 @@ internal sealed class WebhookEventConfiguration : IEntityTypeConfiguration<Webho
         builder.Property(e => e.ProviderEventId).HasColumnName("provider_event_id").IsRequired();
         builder.Property(e => e.EventType).HasColumnName("event_type").IsRequired();
         builder.Property(e => e.DeviceId).HasColumnName("device_id");
+        builder.Property(e => e.HouseholdId).HasColumnName("household_id");
         builder.Property(e => e.ReceivedAt).HasColumnName("received_at").AsUtcTimestamp(_isNpgsql);
         builder.Property(e => e.EventTimeUtc).HasColumnName("event_time_utc").AsUtcTimestamp(_isNpgsql);
+        builder.Property(e => e.SubType).HasColumnName("sub_type");
         builder.Property(e => e.RawPayloadHash).HasColumnName("raw_payload_hash");
         builder.Property(e => e.ProcessedAt).HasColumnName("processed_at").AsUtcTimestamp(_isNpgsql);
 

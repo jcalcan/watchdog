@@ -22,6 +22,10 @@ internal sealed class SubscriptionConfiguration : IEntityTypeConfiguration<Subsc
         builder.Property(s => s.PriceCents).HasColumnName("price_cents");
         builder.Property(s => s.CurrentPeriodEnd).HasColumnName("current_period_end").AsUtcTimestamp(_isNpgsql);
         builder.Property(s => s.FoundingOffer).HasColumnName("founding_offer");
+        builder.Property(s => s.SourceId).HasColumnName("source_id");
+        builder.Property(s => s.SubType).HasColumnName("sub_type");
+        builder.Property(s => s.PlanId).HasColumnName("plan_id");
+        builder.Property(s => s.ExpiresAt).HasColumnName("expires_at").AsUtcTimestamp(_isNpgsql);
 
         builder.HasOne(s => s.Household)
             .WithMany()
