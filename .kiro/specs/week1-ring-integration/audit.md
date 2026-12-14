@@ -62,14 +62,14 @@ Evidence basis: line counts, control-flow reading, and `TODO(ring-docs)`/`placeh
 
 ### Infrastructure
 
-| File                                   | Lines  | Status             | Evidence                                                                                                              |
-| -------------------------------------- | ------ | ------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `Persistence/WatchdogDbContext.cs`     | 49     | Implemented        | DbSets + conventions. Index/field changes below need a new migration.                                                 |
-| `Security/AesTokenProtector.cs`        | 128    | **Partial**        | AES encryption present. **Not confirmed authenticated (AES-GCM vs CBC)** — authenticated-encryption audit task added. |
-| `Health/HealthPollingHostedService.cs` | 68     | Implemented        | Interval-driven background poll.                                                                                      |
-| `SystemClock.cs`                       | 9      | Implemented        | `IClock` → UtcNow.                                                                                                    |
-| `Ring/RingApiClient.cs`                | (live) | **Stub**           | All 4 methods throw `NotImplementedException` naming the needed doc. Mock is registered by default.                   |
-| `Ring/MockRingApiClient.cs`            | (mock) | Implemented (mock) | Default adapter so app runs/tests pass without live Ring.                                                             |
+| File                                   | Lines  | Status               | Evidence                                                                                            |
+| -------------------------------------- | ------ | -------------------- | --------------------------------------------------------------------------------------------------- |
+| `Persistence/WatchdogDbContext.cs`     | 49     | Implemented          | DbSets + conventions. Index/field changes below need a new migration.                               |
+| `Security/AesTokenProtector.cs`        | ~230   | **Implemented (L8)** | AES-256-GCM authenticated encryption, now versioned for rotation. See §7 for the full L8 finding.   |
+| `Health/HealthPollingHostedService.cs` | 68     | Implemented          | Interval-driven background poll.                                                                    |
+| `SystemClock.cs`                       | 9      | Implemented          | `IClock` → UtcNow.                                                                                  |
+| `Ring/RingApiClient.cs`                | (live) | **Stub**             | All 4 methods throw `NotImplementedException` naming the needed doc. Mock is registered by default. |
+| `Ring/MockRingApiClient.cs`            | (mock) | Implemented (mock)   | Default adapter so app runs/tests pass without live Ring.                                           |
 
 ### API controllers (`Watchdog.Api/Controllers/`)
 
@@ -106,3 +106,28 @@ This is approved as housekeeping and is scheduled in tasks.md Task H0 (with the 
 - Per-file status: captured with evidence above, corroborated by the green build+test. ✓
 
 Gate B1 is satisfied. No exit gate (M1–M3 / L1–L3) is claimed yet — those require the feature work and, for live gates, the physical kit and staging.
+
+## 7. L8 — Token encryption audit (2026-12-15)
+
+### Finding (as inspected, before changes)
+`AesTokenProtector` already used **authenticated encryption**: AES-256-GCM via `System.Security.Cryptography.AesGcm`.
+- **Mode:** AES-256-GCM (AEAD). Not CBC, not ECB.
+- **IV/nonce:** a fresh 12-byte (96-bit) nonce from `RandomNumberGenerator.GetBytes` per encryption; stored alongside the ciphertext. Non-deterministic output (verified by test).
+- **Authentication:** 128-bit GCM tag; `AesGcm.Decrypt` throws `AuthenticationTagMismatchException` (a `CryptographicException`) on any tampering. Confirmed.
+- **Key derivation:** none — the key is used directly. The 32-byte key comes from `TOKEN_ENCRYPTION_KEY` (Base64 or 64-hex), validated to exactly 32 bytes, fail-fast if absent. No hardcoded fallback.
+- **Layout (old):** `nonce(12) | tag(16) | ciphertext`, Base64.
+
+So the "replace if unauthenticated" branch of L8 was **not needed** — it was already AEAD.
+
+### Gap and change made
+The only missing L8 requirement was **key versioning for rotation**. Implemented:
+- New self-describing layout: `version(1) | keyId(4, big-endian) | nonce(12) | tag(16) | ciphertext`, Base64. Version byte = 2.
+- Multiple keys supported, each with an integer id; encryption uses the ACTIVE (newest) key; decryption selects the key by the embedded id, so after rotating in a new active key, tokens written under older keys still decrypt.
+- `FromConfiguredKey` (single active key, id 1) retained for the common case; `FromConfiguredKeys(map, activeKeyId)` added for rotation. A ciphertext whose key id is not configured fails closed (`CryptographicException`), never a silent wrong-plaintext.
+- Safe to introduce now: no real Ring token ciphertext exists yet, so there is nothing to migrate.
+
+### Tests (all pass)
+Round trip; tampered ciphertext body rejected; tampered tag rejected; wrong key rejected; unique nonce across 200 encryptions; missing key fails fast; rotated key still decrypts old ciphertext and new writes use the new key id; a retired key id cannot be decrypted.
+
+### Verdict
+Authenticated encryption confirmed and hardened with versioned rotation. Real Ring tokens may be stored once credentials exist (still gated on no-credentials-this-run).
