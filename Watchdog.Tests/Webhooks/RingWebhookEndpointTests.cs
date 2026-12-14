@@ -172,7 +172,32 @@ public class RingWebhookEndpointTests
             db.WebhookEvents.SingleAsync(e => e.ProviderEventId == "evt-unknown-type"));
         Assert.Equal("doorbell_dinged", stored.EventType);
         Assert.Null(stored.DeviceId);
+        Assert.Null(stored.EventTimeUtc);
         Assert.False(string.IsNullOrEmpty(stored.RawPayloadHash));
+
+        // The full payload is NOT stored: raw_payload_hash is a 64-char SHA-256
+        // hex digest, and it does not contain the body text.
+        Assert.Equal(64, stored.RawPayloadHash!.Length);
+        Assert.DoesNotContain("doorbell_dinged", stored.RawPayloadHash);
+        Assert.DoesNotContain(MotionDeviceRingId, stored.RawPayloadHash);
+    }
+
+    [Fact]
+    public async Task Unknown_event_duplicate_delivery_stays_one_audit_row()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        var body = $$"""{"event_type":"some_future_event","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-unknown-dup"}""";
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+
+        var (events, outbox) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-unknown-dup"),
+            await db.WebhookOutbox.CountAsync()));
+        Assert.Equal(1, events); // duplicate audit delivery dedupes to one row
+        Assert.Equal(0, outbox); // still no side-effect work
     }
 
     [Fact]
