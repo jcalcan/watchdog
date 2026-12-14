@@ -62,7 +62,10 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
         builder.Configuration.GetSection(WebhookOptions.SectionName).Bind(o);
         o.Secret = Config("RING_HMAC_SIGNATURE_KEY");
     });
-    builder.Services.AddWebhookProcessing();
+    // The outbox background processor runs by default; tests disable the timer
+    // (Webhook:RunOutboxProcessor=false) and drain the outbox deterministically.
+    var runOutbox = !string.Equals(Config("Webhook:RunOutboxProcessor"), "false", StringComparison.OrdinalIgnoreCase);
+    builder.Services.AddWebhookProcessing(runOutbox);
 
     // Dashboard read model consumed by the React client.
     builder.Services.AddDashboardQueries();

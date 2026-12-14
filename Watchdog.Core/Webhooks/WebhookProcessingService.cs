@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Watchdog.Core.Abstractions;
@@ -6,13 +7,13 @@ using Watchdog.Core.Domain;
 
 namespace Watchdog.Core.Webhooks;
 
-/// <summary>Outcome of processing a verified webhook delivery.</summary>
+/// <summary>Outcome of ingesting a verified webhook delivery.</summary>
 public enum WebhookResult
 {
-    /// <summary>Stored for the first time; side effects applied.</summary>
+    /// <summary>Stored for the first time; event + outbox committed. Side effects run later.</summary>
     Stored,
 
-    /// <summary>Duplicate delivery; already stored, no new row or side effect.</summary>
+    /// <summary>Duplicate delivery; already stored, nothing new enqueued.</summary>
     Duplicate,
 
     /// <summary>Accepted but not an event type we store (logged and dropped).</summary>
@@ -23,13 +24,16 @@ public enum WebhookResult
 }
 
 /// <summary>
-/// Processes a Ring webhook delivery AFTER its HMAC has been verified over the
-/// raw bytes. Stores each event exactly once via the unique provider_event_id
-/// index, then applies side effects only on a first insert:
-///   - device_online / device_offline: write a health sample (source=webhook)
-///     and update the device's last_online_state.
-///   - motion_detected / button_press: create exactly one alert.
-/// Duplicates return <see cref="WebhookResult.Duplicate"/> with no extra work.
+/// INGEST half of webhook handling. Runs AFTER the HMAC over the raw bytes is
+/// verified. It parses the body, derives the dedupe key, and in ONE transaction
+/// inserts the <see cref="WebhookEvent"/> plus its <see cref="WebhookOutbox"/>
+/// row. It does NOT apply side effects — those run from the outbox in
+/// <see cref="WebhookOutboxProcessor"/> after the HTTP 200. This keeps the
+/// request fast (Ring requires 200 within 5s) and makes side effects
+/// crash-recoverable: a crash after commit leaves the outbox row pending.
+///
+/// Duplicate deliveries hit the UNIQUE provider_event_id and return
+/// <see cref="WebhookResult.Duplicate"/> with nothing new written.
 /// </summary>
 public sealed class WebhookProcessingService
 {
@@ -51,8 +55,8 @@ public sealed class WebhookProcessingService
     }
 
     /// <summary>
-    /// Processes a verified delivery for a household. Caller MUST have verified
-    /// the HMAC over <paramref name="rawBody"/> before calling this.
+    /// Ingests a verified delivery for a household. Caller MUST have verified the
+    /// HMAC over <paramref name="rawBody"/> before calling this.
     /// </summary>
     public async Task<WebhookResult> ProcessAsync(
         Guid householdId, byte[] rawBody, CancellationToken cancellationToken = default)
@@ -76,7 +80,6 @@ public sealed class WebhookProcessingService
         var eventType = payload.EventType;
         if (!AcceptedTypes.Contains(eventType))
         {
-            // Unknown types: acknowledge (200), log the type, store nothing else.
             _logger.LogInformation("Ignoring unsupported webhook event type {EventType}", eventType);
             return WebhookResult.IgnoredUnknownType;
         }
@@ -85,15 +88,14 @@ public sealed class WebhookProcessingService
         var rawHash = HashRaw(rawBody);
         var providerEventId = DeriveProviderEventId(payload, rawHash);
 
-        // Resolve the device (if the payload named one) so the event/alert can reference it.
+        // Resolve the device (if the payload named one) so the stored event can
+        // reference it; the outbox processor uses event_type + device_id later.
         Device? device = null;
         if (!string.IsNullOrWhiteSpace(payload.DeviceId))
         {
             device = await _store.FindDeviceByRingIdAsync(householdId, payload.DeviceId!, cancellationToken);
             if (device is null)
             {
-                // Unknown device for this household: store the event for audit but
-                // skip device-scoped side effects. Never touch another household.
                 _logger.LogInformation(
                     "Webhook {EventType} referenced an unknown device for household {HouseholdId}",
                     eventType, householdId);
@@ -107,92 +109,19 @@ public sealed class WebhookProcessingService
             EventType = eventType,
             DeviceId = device?.Id,
             ReceivedAt = now,
+            EventTimeUtc = payload.EventTimeUtc,
             RawPayloadHash = rawHash,
         };
 
-        // Insert relying on the UNIQUE provider_event_id index. A duplicate
-        // delivery returns false (unique violation caught) => no second row,
-        // no second side effect. This is the idempotency guarantee.
-        var inserted = await _store.TryInsertEventAsync(webhookEvent, cancellationToken);
-        if (!inserted)
+        // One transaction: event + outbox. Duplicate => false, nothing enqueued.
+        var ingested = await _store.TryIngestAsync(webhookEvent, cancellationToken);
+        if (!ingested)
         {
             _logger.LogInformation("Duplicate webhook delivery ignored (event already stored).");
             return WebhookResult.Duplicate;
         }
 
-        // Side effects run ONLY after a successful first insert.
-        if (device is not null)
-        {
-            await ApplySideEffectsAsync(householdId, device, webhookEvent, payload, now, cancellationToken);
-        }
-
-        webhookEvent.ProcessedAt = _clock.UtcNow;
-        await _store.SaveChangesAsync(cancellationToken);
         return WebhookResult.Stored;
-    }
-
-    private async Task ApplySideEffectsAsync(
-        Guid householdId,
-        Device device,
-        WebhookEvent webhookEvent,
-        WebhookPayload payload,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        switch (webhookEvent.EventType)
-        {
-            case "device_online":
-            case "device_offline":
-            {
-                var online = webhookEvent.EventType == "device_online";
-                var eventAt = payload.EventTimeUtc ?? now;
-
-                // Always store the sample (full history for charting).
-                _store.AddHealthSample(new HealthSample
-                {
-                    Id = Guid.NewGuid(),
-                    DeviceId = device.Id,
-                    SampledAt = eventAt,
-                    OnlineState = online,
-                    BatteryPercent = null,
-                    Source = HealthSampleSource.Webhook,
-                });
-
-                // Only advance current state for a NOT-older event, so an
-                // out-of-order (late) delivery cannot corrupt the latest state.
-                if (device.LastSeenAt is null || eventAt >= device.LastSeenAt)
-                {
-                    device.LastOnlineState = online;
-                    device.LastSeenAt = eventAt;
-                }
-                else
-                {
-                    _logger.LogInformation(
-                        "Out-of-order {EventType} for device {DeviceId} ignored for current-state update",
-                        webhookEvent.EventType, device.Id);
-                }
-                break;
-            }
-
-            case "motion_detected":
-            case "button_press":
-            {
-                // Exactly one alert per event; the UNIQUE webhook_event_id index
-                // backs this even under concurrent/duplicate processing.
-                await _store.TryInsertAlertAsync(new Alert
-                {
-                    Id = Guid.NewGuid(),
-                    HouseholdId = householdId,
-                    DeviceId = device.Id,
-                    WebhookEventId = webhookEvent.Id,
-                    // Week-1 placeholder ranking: button_press ranks above motion.
-                    Score = webhookEvent.EventType == "button_press" ? 1.0 : 0.5,
-                    ReasonCodes = webhookEvent.EventType,
-                    CreatedAt = now,
-                }, cancellationToken);
-                break;
-            }
-        }
     }
 
     /// <summary>SHA-256 of the raw bytes (hex). Stored instead of the payload (privacy).</summary>
@@ -200,19 +129,17 @@ public sealed class WebhookProcessingService
         Convert.ToHexString(SHA256.HashData(rawBody)).ToLowerInvariant();
 
     /// <summary>
-    /// Derives the dedupe key (provider_event_id).
+    /// Derives the dedupe key (provider_event_id) in a fixed, auditable order.
     ///
-    /// TODO(ring-docs): confirm which field Ring's webhook payload carries as a
-    /// STABLE, per-delivery-idempotent event id. Needed doc: Ring Partner API
-    /// "Webhooks / Payload schema". Until confirmed we derive the key as follows,
-    /// in order of preference:
-    ///   1. If the payload supplies an explicit event id, use it verbatim.
-    ///   2. Otherwise derive a deterministic key from (event_type, device_id,
-    ///      event timestamp) when all are present, so Ring retries of the SAME
-    ///      logical event collapse to one row.
-    ///   3. As a last resort fall back to the raw-body hash so at least byte-
-    ///      identical retries dedupe.
-    /// This derivation MUST be re-validated once the real payload schema is known.
+    /// TODO(ring-docs): confirm `meta.request_id` is always present and stable
+    /// across retries (OH#20). Needed doc: Ring Partner API "Webhooks / Payload
+    /// schema". Until confirmed, order of preference:
+    ///   1. explicit event id (payload.EventId) verbatim;
+    ///   2. "eventid:" + payload.EventId is folded into (1);
+    ///   3. "derived:" + SHA256 over the present fields, pipe-delimited, in order
+    ///      account_id | event_type | device_id | timestamp_ms | sub_type;
+    ///   4. "raw:" + raw-body hash so byte-identical retries still dedupe.
+    /// (Watchdog policy for resilience; see spec §6.)
     /// </summary>
     private static string DeriveProviderEventId(WebhookPayload payload, string rawHash)
     {
@@ -221,10 +148,21 @@ public sealed class WebhookProcessingService
             return payload.EventId!.Trim();
         }
 
-        if (!string.IsNullOrWhiteSpace(payload.DeviceId) && payload.EventTimeUtc is not null)
+        var parts = new List<string>();
+        void Add(string? v) { if (!string.IsNullOrWhiteSpace(v)) parts.Add(v!); }
+        Add(payload.AccountId);
+        Add(payload.EventType);
+        Add(payload.DeviceId);
+        if (payload.EventTimeUtc is not null)
         {
-            var basis = $"{payload.EventType}|{payload.DeviceId}|{payload.EventTimeUtc:O}";
-            var hash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(basis));
+            parts.Add(payload.EventTimeUtc.Value.ToUnixTimeMilliseconds().ToString());
+        }
+        Add(payload.SubType);
+
+        if (parts.Count >= 2)
+        {
+            var basis = string.Join('|', parts);
+            var hash = SHA256.HashData(Encoding.UTF8.GetBytes(basis));
             return "derived:" + Convert.ToHexString(hash).ToLowerInvariant();
         }
 

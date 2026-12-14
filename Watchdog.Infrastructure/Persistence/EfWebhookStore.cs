@@ -5,44 +5,81 @@ using Watchdog.Core.Webhooks;
 namespace Watchdog.Infrastructure.Persistence;
 
 /// <summary>
-/// EF Core implementation of <see cref="IWebhookStore"/>. Inserts rely on the
-/// UNIQUE indexes (provider_event_id, alerts.webhook_event_id) for idempotency;
-/// a unique violation is caught and reported as "already existed" rather than
-/// thrown. The catch branches so it works for BOTH Npgsql (unique_violation,
-/// SQLSTATE 23505) and SQLite (constraint failure, SQLite error 19/2067).
+/// EF Core implementation of <see cref="IWebhookStore"/>.
+///
+/// Ingest is transactional: the <see cref="WebhookEvent"/> and its
+/// <see cref="WebhookOutbox"/> row are added and committed in one
+/// <c>SaveChanges</c> (a single transaction), so a crash can never leave an
+/// event without its outbox work. Both inserts rely on UNIQUE indexes
+/// (provider_event_id, webhook_outbox.webhook_event_id); a unique violation is
+/// caught and reported as "already existed" rather than thrown, so a duplicate
+/// delivery is idempotent. The catch recognises BOTH Npgsql (SQLSTATE 23505)
+/// and SQLite (error 19 / 2067).
 /// </summary>
 public sealed class EfWebhookStore : IWebhookStore
 {
     private readonly WatchdogDbContext _db;
-
     public EfWebhookStore(WatchdogDbContext db) => _db = db;
 
-    public async Task<bool> TryInsertEventAsync(
+    public async Task<bool> TryIngestAsync(
         WebhookEvent webhookEvent, CancellationToken cancellationToken = default)
     {
+        var outbox = new WebhookOutbox
+        {
+            Id = Guid.NewGuid(),
+            WebhookEventId = webhookEvent.Id,
+            CreatedAt = webhookEvent.ReceivedAt,
+            ProcessedAt = null,
+            Attempts = 0,
+        };
+
         _db.WebhookEvents.Add(webhookEvent);
+        _db.WebhookOutbox.Add(outbox);
         try
         {
+            // One SaveChanges == one transaction: event + outbox commit together.
             await _db.SaveChangesAsync(cancellationToken);
             return true;
         }
         catch (DbUpdateException ex) when (IsUniqueViolation(ex))
         {
-            // Duplicate delivery: another row already owns this provider_event_id.
-            // Detach so the context stays usable and report "not inserted".
+            // Duplicate delivery: provider_event_id already exists. Neither row
+            // was committed. Detach both so the context stays usable.
             _db.Entry(webhookEvent).State = EntityState.Detached;
+            _db.Entry(outbox).State = EntityState.Detached;
             return false;
         }
     }
 
-    public async Task<Device?> FindDeviceByRingIdAsync(
-        Guid householdId, string ringDeviceId, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<WebhookOutbox>> GetPendingOutboxAsync(
+        int batchSize, CancellationToken cancellationToken = default)
     {
-        return await _db.Devices
-            .FirstOrDefaultAsync(
-                d => d.HouseholdId == householdId && d.RingDeviceId == ringDeviceId,
-                cancellationToken);
+        // Filter server-side, then order by CreatedAt in memory. EF Core SQLite
+        // (used by tests) cannot translate ORDER BY over DateTimeOffset; Npgsql
+        // can, but ordering the small pending batch client-side is provider-
+        // agnostic and the result is identical.
+        var pending = await _db.WebhookOutbox
+            .Where(o => o.ProcessedAt == null)
+            .ToListAsync(cancellationToken);
+
+        return pending
+            .OrderBy(o => o.CreatedAt)
+            .Take(batchSize)
+            .ToList();
     }
+
+    public async Task<WebhookEvent?> FindEventAsync(
+        Guid webhookEventId, CancellationToken cancellationToken = default) =>
+        await _db.WebhookEvents.FirstOrDefaultAsync(e => e.Id == webhookEventId, cancellationToken);
+
+    public async Task<Device?> FindDeviceByRingIdAsync(
+        Guid householdId, string ringDeviceId, CancellationToken cancellationToken = default) =>
+        await _db.Devices.FirstOrDefaultAsync(
+            d => d.HouseholdId == householdId && d.RingDeviceId == ringDeviceId, cancellationToken);
+
+    public async Task<Device?> FindDeviceByIdAsync(
+        Guid deviceId, CancellationToken cancellationToken = default) =>
+        await _db.Devices.FirstOrDefaultAsync(d => d.Id == deviceId, cancellationToken);
 
     public void AddHealthSample(HealthSample sample) => _db.HealthSamples.Add(sample);
 
@@ -61,16 +98,31 @@ public sealed class EfWebhookStore : IWebhookStore
         }
     }
 
+    public async Task MarkOutboxProcessedAsync(
+        WebhookOutbox outbox, DateTimeOffset processedAt, CancellationToken cancellationToken = default)
+    {
+        outbox.ProcessedAt = processedAt;
+        var evt = await _db.WebhookEvents.FirstOrDefaultAsync(e => e.Id == outbox.WebhookEventId, cancellationToken);
+        if (evt is not null)
+        {
+            evt.ProcessedAt = processedAt;
+        }
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task RecordOutboxAttemptAsync(WebhookOutbox outbox, CancellationToken cancellationToken = default)
+    {
+        outbox.Attempts += 1;
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
     public Task SaveChangesAsync(CancellationToken cancellationToken = default) =>
         _db.SaveChangesAsync(cancellationToken);
 
     /// <summary>
-    /// True when the failure is a unique-constraint violation. Works across
-    /// providers by inspecting the inner exception without a hard dependency on
-    /// a specific provider type:
+    /// True when the failure is a unique-constraint violation, across providers:
     ///   - PostgreSQL/Npgsql: PostgresException with SqlState "23505".
-    ///   - SQLite: SqliteException with error code 19 (constraint) / 2067
-    ///     (constraint unique).
+    ///   - SQLite: SqliteException with error code 19 / extended 2067.
     /// </summary>
     private static bool IsUniqueViolation(DbUpdateException ex)
     {
@@ -79,25 +131,18 @@ public sealed class EfWebhookStore : IWebhookStore
         {
             return false;
         }
-
         var typeName = inner.GetType().FullName ?? string.Empty;
-
-        // Npgsql: Npgsql.PostgresException with a SqlState property == "23505".
         if (typeName.Contains("PostgresException", StringComparison.Ordinal))
         {
             var sqlState = inner.GetType().GetProperty("SqlState")?.GetValue(inner) as string;
             return sqlState == "23505";
         }
-
-        // SQLite: Microsoft.Data.Sqlite.SqliteException with SqliteErrorCode 19
-        // (SQLITE_CONSTRAINT) or extended code 2067 (SQLITE_CONSTRAINT_UNIQUE).
         if (typeName.Contains("SqliteException", StringComparison.Ordinal))
         {
             var code = inner.GetType().GetProperty("SqliteErrorCode")?.GetValue(inner) as int?;
             var extended = inner.GetType().GetProperty("SqliteExtendedErrorCode")?.GetValue(inner) as int?;
             return code == 19 || extended == 2067;
         }
-
         return false;
     }
 }

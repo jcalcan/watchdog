@@ -52,6 +52,9 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
         builder.UseSetting("Webhook:SignatureHeader", SignatureHeader);
         // Do not run the background poller timer during tests.
         builder.UseSetting("HealthPolling:Enabled", "false");
+        // Do not run the background outbox timer; tests drain it deterministically
+        // via DrainOutboxAsync so side-effect timing is controlled.
+        builder.UseSetting("Webhook:RunOutboxProcessor", "false");
 
         builder.ConfigureTestServices(services =>
         {
@@ -82,6 +85,19 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<WatchdogDbContext>();
         return await action(db);
+    }
+
+    /// <summary>
+    /// Deterministically drains the webhook outbox (the background timer is off in
+    /// tests), applying pending side effects exactly as the hosted service would.
+    /// Returns the number of outbox rows processed.
+    /// </summary>
+    public async Task<int> DrainOutboxAsync()
+    {
+        using var scope = Services.CreateScope();
+        var processor = scope.ServiceProvider
+            .GetRequiredService<Watchdog.Core.Webhooks.WebhookOutboxProcessor>();
+        return await processor.RunOnceAsync();
     }
 
     protected override void Dispose(bool disposing)

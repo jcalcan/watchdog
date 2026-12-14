@@ -12,6 +12,7 @@ using Watchdog.Infrastructure.Health;
 using Watchdog.Infrastructure.Persistence;
 using Watchdog.Infrastructure.Ring;
 using Watchdog.Infrastructure.Security;
+using Watchdog.Infrastructure.Webhooks;
 
 namespace Watchdog.Infrastructure;
 
@@ -92,11 +93,16 @@ public static class InfrastructureServiceCollectionExtensions
     /// Registers webhook verification + processing. The signature verifier and
     /// processing service are stateless over a scoped store (EF Core DbContext).
     /// </summary>
-    public static IServiceCollection AddWebhookProcessing(this IServiceCollection services)
+    public static IServiceCollection AddWebhookProcessing(this IServiceCollection services, bool runOutboxProcessor = true)
     {
         services.AddSingleton<WebhookSignatureVerifier>();
         services.AddScoped<IWebhookStore, EfWebhookStore>();
         services.AddScoped<WebhookProcessingService>();
+        services.AddScoped<WebhookOutboxProcessor>();
+        if (runOutboxProcessor)
+        {
+            services.AddHostedService<WebhookOutboxHostedService>();
+        }
         return services;
     }
 

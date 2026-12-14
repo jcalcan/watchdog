@@ -388,6 +388,10 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("device_id");
 
+                    b.Property<DateTimeOffset?>("EventTimeUtc")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("event_time_utc");
+
                     b.Property<string>("EventType")
                         .IsRequired()
                         .HasColumnType("text")
@@ -419,6 +423,41 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasDatabaseName("ux_webhook_events_provider_event_id");
 
                     b.ToTable("webhook_events", (string)null);
+                });
+
+            modelBuilder.Entity("Watchdog.Core.Domain.WebhookOutbox", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("ProcessedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("processed_at");
+
+                    b.Property<Guid>("WebhookEventId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("webhook_event_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProcessedAt")
+                        .HasDatabaseName("ix_webhook_outbox_processed_at");
+
+                    b.HasIndex("WebhookEventId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_webhook_outbox_webhook_event_id");
+
+                    b.ToTable("webhook_outbox", (string)null);
                 });
 
             modelBuilder.Entity("Watchdog.Core.Domain.Alert", b =>
@@ -530,6 +569,17 @@ namespace Watchdog.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Device");
+                });
+
+            modelBuilder.Entity("Watchdog.Core.Domain.WebhookOutbox", b =>
+                {
+                    b.HasOne("Watchdog.Core.Domain.WebhookEvent", "WebhookEvent")
+                        .WithMany()
+                        .HasForeignKey("WebhookEventId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("WebhookEvent");
                 });
 
             modelBuilder.Entity("Watchdog.Core.Domain.Device", b =>

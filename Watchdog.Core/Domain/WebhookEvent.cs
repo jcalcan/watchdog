@@ -25,6 +25,11 @@ public class WebhookEvent
     public Guid? DeviceId { get; set; }
 
     public DateTimeOffset ReceivedAt { get; set; }
+    /// <summary>
+    /// The event's own timestamp (from the payload) when present, used by the
+    /// outbox processor for out-of-order-safe device-state updates.
+    /// </summary>
+    public DateTimeOffset? EventTimeUtc { get; set; }
 
     /// <summary>
     /// Hash of the raw payload (not the payload itself) so we can detect

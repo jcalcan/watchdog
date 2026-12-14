@@ -81,15 +81,32 @@ public class RingWebhookEndpointTests
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal(HttpStatusCode.OK, second.StatusCode); // duplicate is success, not error
 
-        var (events, alerts) = await factory.WithDbAsync(async db =>
+        // Ingest is transactional; side effects run from the outbox. Exactly one
+        // outbox row should exist (duplicate enqueued nothing), and draining it
+        // must create exactly one alert.
+        var pendingOutbox = await factory.WithDbAsync(db =>
+            db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null));
+        Assert.Equal(1, pendingOutbox);
+
+        var processed = await factory.DrainOutboxAsync();
+        Assert.Equal(1, processed);
+
+        var (events, alerts, processedOutbox) = await factory.WithDbAsync(async db =>
         {
             var e = await db.WebhookEvents.CountAsync(x => x.ProviderEventId == "evt-motion-123");
             var a = await db.Alerts.CountAsync();
-            return (e, a);
+            var po = await db.WebhookOutbox.CountAsync(o => o.ProcessedAt != null);
+            return (e, a, po);
         });
 
         Assert.Equal(1, events); // exactly ONE row despite two deliveries
         Assert.Equal(1, alerts); // exactly ONE alert
+        Assert.Equal(1, processedOutbox); // outbox row stamped processed
+
+        // Draining again is a no-op (idempotent): still one alert.
+        Assert.Equal(0, await factory.DrainOutboxAsync());
+        var alertsAfter = await factory.WithDbAsync(db => db.Alerts.CountAsync());
+        Assert.Equal(1, alertsAfter);
     }
 
     [Fact]
@@ -166,6 +183,9 @@ public class RingWebhookEndpointTests
         var lateOnline = $$"""{"event_type":"device_online","device_id":"{{deviceRingId}}","event_id":"on-late","event_time":"2026-12-15T09:00:00Z"}""";
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(lateOnline))).StatusCode);
 
+        // Apply the enqueued side effects in delivery order.
+        await factory.DrainOutboxAsync();
+
         var (sampleCount, lastOnline) = await factory.WithDbAsync(async db =>
         {
             var device = await db.Devices.SingleAsync(d => d.RingDeviceId == deviceRingId);
@@ -175,5 +195,58 @@ public class RingWebhookEndpointTests
 
         Assert.Equal(3, sampleCount); // every webhook wrote a health sample
         Assert.Equal(false, lastOnline); // still offline despite the late online event
+    }
+
+    [Fact]
+    public async Task Ingest_commits_event_and_outbox_but_no_side_effect_until_drained()
+    {
+        // Proves the transactional-outbox contract and crash recovery: after the
+        // HTTP 200, the event + a PENDING outbox row exist but NO alert yet. A
+        // crash here would leave exactly this state; the processor recovers it.
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await SeedDeviceAsync(factory, MotionDeviceRingId);
+
+        var response = await client.SendAsync(SignedRequest(MotionBody("evt-crash-1")));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var (events, pending, alertsBefore) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-crash-1"),
+            await db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null),
+            await db.Alerts.CountAsync()));
+
+        Assert.Equal(1, events);        // event committed
+        Assert.Equal(1, pending);       // outbox work recorded, still pending
+        Assert.Equal(0, alertsBefore);  // side effect NOT yet applied
+
+        // "Restart": the processor drains the pending outbox and applies it once.
+        var processed = await factory.DrainOutboxAsync();
+        Assert.Equal(1, processed);
+
+        var (alertsAfter, pendingAfter) = await factory.WithDbAsync(async db => (
+            await db.Alerts.CountAsync(),
+            await db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null)));
+
+        Assert.Equal(1, alertsAfter);   // recovered: exactly one alert
+        Assert.Equal(0, pendingAfter);  // nothing left pending
+    }
+
+    [Fact]
+    public async Task Duplicate_delivery_enqueues_no_second_outbox_row()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        await SeedDeviceAsync(factory, MotionDeviceRingId);
+
+        var body = MotionBody("evt-dup-outbox");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+
+        var (events, outboxRows) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-dup-outbox"),
+            await db.WebhookOutbox.CountAsync()));
+
+        Assert.Equal(1, events);     // one event
+        Assert.Equal(1, outboxRows); // one outbox row — duplicate enqueued nothing
     }
 }

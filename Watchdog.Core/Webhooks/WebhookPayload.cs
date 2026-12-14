@@ -29,4 +29,17 @@ public sealed class WebhookPayload
     /// <summary>Event timestamp (UTC) if present; used for ordering and dedupe derivation.</summary>
     [JsonPropertyName("event_time")]
     public DateTimeOffset? EventTimeUtc { get; set; }
+    /// <summary>
+    /// Ring user/account id (verified payload carries this at meta.account_id).
+    /// Folded into the derived dedupe key so the same device id under two
+    /// accounts cannot collide. Placeholder JSON name until the adapter maps it.
+    /// </summary>
+    [JsonPropertyName("account_id")]
+    public string? AccountId { get; set; }
+    /// <summary>
+    /// Motion sub-type (e.g. human/vehicle/glass_break) when present; folded into
+    /// the derived dedupe key so two sub-types at the same timestamp stay distinct.
+    /// </summary>
+    [JsonPropertyName("sub_type")]
+    public string? SubType { get; set; }
 }
