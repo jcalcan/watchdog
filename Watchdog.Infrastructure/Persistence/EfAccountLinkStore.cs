@@ -4,74 +4,68 @@ using Watchdog.Core.Linking;
 
 namespace Watchdog.Infrastructure.Persistence;
 
-/// <summary>EF Core implementation of <see cref="IAccountLinkStore"/>.</summary>
+/// <summary>EF Core implementation of <see cref="IAccountLinkStore"/> (one-way flow).</summary>
 public sealed class EfAccountLinkStore : IAccountLinkStore
 {
     private readonly WatchdogDbContext _db;
 
     public EfAccountLinkStore(WatchdogDbContext db) => _db = db;
 
-    public async Task SaveLinkStateAsync(
-        Guid householdId, string state, DateTimeOffset createdAt, DateTimeOffset expiresAt, CancellationToken cancellationToken = default)
+    public async Task AddLinkAsync(RingAccountLink link, CancellationToken cancellationToken = default)
     {
-        _db.RingLinkStates.Add(new RingLinkState
-        {
-            Id = Guid.NewGuid(),
-            HouseholdId = householdId,
-            State = state,
-            CreatedAt = createdAt,
-            ExpiresAt = expiresAt,
-        });
+        _db.RingAccountLinks.Add(link);
         await _db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<Guid?> ConsumeLinkStateAsync(
-        string state, DateTimeOffset now, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<RingAccountLink>> FindAllUnclaimedAsync(
+        CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrEmpty(state))
-        {
-            return null;
-        }
-
-        var entry = await _db.RingLinkStates
-            .FirstOrDefaultAsync(s => s.State == state, cancellationToken);
-
-        if (entry is null || entry.ConsumedAt is not null || entry.ExpiresAt <= now)
-        {
-            return null;
-        }
-
-        entry.ConsumedAt = now;
-        await _db.SaveChangesAsync(cancellationToken);
-        return entry.HouseholdId;
-    }
-
-    public async Task<RingAccountLink?> FindLinkByHouseholdAsync(
-        Guid householdId, CancellationToken cancellationToken = default)
-    {
+        // status = UNCLAIMED only (Ring FAQ Q2): do not add other predicates.
         return await _db.RingAccountLinks
-            .FirstOrDefaultAsync(l => l.HouseholdId == householdId, cancellationToken);
+            .Where(l => l.ClaimStatus == ClaimStatus.Unclaimed)
+            .ToListAsync(cancellationToken);
     }
 
-    public async Task<RingAccountLink?> FindLinkByIdAsync(
-        Guid linkId, CancellationToken cancellationToken = default)
-    {
-        return await _db.RingAccountLinks
-            .FirstOrDefaultAsync(l => l.Id == linkId, cancellationToken);
-    }
+    public Task<RingAccountLink?> FindLinkByHouseholdAsync(
+        Guid householdId, CancellationToken cancellationToken = default) =>
+        _db.RingAccountLinks.FirstOrDefaultAsync(l => l.HouseholdId == householdId, cancellationToken);
 
-    public async Task UpsertLinkAsync(RingAccountLink link, CancellationToken cancellationToken = default)
+    public Task<RingAccountLink?> FindLinkByIdAsync(
+        Guid linkId, CancellationToken cancellationToken = default) =>
+        _db.RingAccountLinks.FirstOrDefaultAsync(l => l.Id == linkId, cancellationToken);
+
+    public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
     {
-        var tracked = await _db.RingAccountLinks
-            .FirstOrDefaultAsync(l => l.Id == link.Id, cancellationToken);
-        if (tracked is null)
+        try
         {
-            _db.RingAccountLinks.Add(link);
+            await _db.SaveChangesAsync(cancellationToken);
         }
-        // If already tracked, the caller mutated the tracked instance; nothing to add.
-        await _db.SaveChangesAsync(cancellationToken);
+        catch (DbUpdateConcurrencyException ex)
+        {
+            // The optimistic-concurrency token (token_version) lost the race.
+            throw new ConcurrencyConflictException(
+                "Account link was updated concurrently; this writer lost the race.");
+        }
     }
 
-    public Task SaveChangesAsync(CancellationToken cancellationToken = default) =>
-        _db.SaveChangesAsync(cancellationToken);
+    public async Task<int> DeleteExpiredUnclaimedAsync(
+        DateTimeOffset olderThan, CancellationToken cancellationToken = default)
+    {
+        // Filter server-side by status; compare the timestamp in memory so the
+        // query translates on both Npgsql and SQLite (SQLite cannot translate a
+        // DateTimeOffset comparison in SQL).
+        var candidates = await _db.RingAccountLinks
+            .Where(l => l.ClaimStatus == ClaimStatus.Unclaimed)
+            .ToListAsync(cancellationToken);
+        var expired = candidates
+            .Where(l => l.UnclaimedCreatedAt is not null && l.UnclaimedCreatedAt.Value < olderThan)
+            .ToList();
+        if (expired.Count == 0)
+        {
+            return 0;
+        }
+        _db.RingAccountLinks.RemoveRange(expired);
+        await _db.SaveChangesAsync(cancellationToken);
+        return expired.Count;
+    }
 }

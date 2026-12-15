@@ -27,11 +27,11 @@ public class DeviceDiscoveryServiceTests
         var ring = new MockRingApiClient(clock);
         var (linking, discovery) = BuildServices(db, clock, ring);
 
-        // Link an account so discovery can resolve a valid access token.
+        // Link an account so discovery can resolve a valid access token. The
+        // one-way token exchange stores an (encrypted) token for the household.
         db.Households.Add(new Household { Id = HouseholdId, CreatedAt = clock.UtcNow });
         db.SaveChanges();
-        var begin = await linking.BeginLinkAsync(HouseholdId);
-        await linking.CompleteLinkAsync("auth-code", begin.State);
+        await linking.HandleTokenExchangeAsync(HouseholdId, "auth-code");
 
         var first = await discovery.DiscoverAsync(HouseholdId);
         clock.Advance(TimeSpan.FromMinutes(1));

@@ -327,6 +327,18 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<string>("ClaimNonce")
+                        .HasColumnType("text")
+                        .HasColumnName("claim_nonce");
+
+                    b.Property<long?>("ClaimNonceTimeMs")
+                        .HasColumnType("bigint")
+                        .HasColumnName("claim_nonce_time_ms");
+
+                    b.Property<int>("ClaimStatus")
+                        .HasColumnType("integer")
+                        .HasColumnName("claim_status");
+
                     b.Property<string>("EncryptedAccessToken")
                         .IsRequired()
                         .HasColumnType("text")
@@ -362,6 +374,15 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("token_expires_at");
 
+                    b.Property<int>("TokenVersion")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("token_version");
+
+                    b.Property<DateTimeOffset?>("UnclaimedCreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("unclaimed_created_at");
+
                     b.Property<DateTimeOffset?>("UnlinkedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("unlinked_at");
@@ -370,6 +391,9 @@ namespace Watchdog.Infrastructure.Migrations
 
                     b.HasIndex("HouseholdId")
                         .HasDatabaseName("ix_ring_account_links_household_id");
+
+                    b.HasIndex("RingAccountId", "ClaimStatus")
+                        .HasDatabaseName("ix_ring_account_links_account_claim");
 
                     b.ToTable("ring_account_links", (string)null);
                 });

@@ -26,11 +26,22 @@ internal sealed class RingAccountLinkConfiguration : IEntityTypeConfiguration<Ri
         builder.Property(l => l.UnlinkedAt).HasColumnName("unlinked_at").AsUtcTimestamp(_isNpgsql);
         builder.Property(l => l.NeedsRelink).HasColumnName("needs_relink");
 
+        builder.Property(l => l.ClaimStatus).HasColumnName("claim_status").HasConversion<int>();
+        builder.Property(l => l.UnclaimedCreatedAt).HasColumnName("unclaimed_created_at").AsUtcTimestamp(_isNpgsql);
+        builder.Property(l => l.ClaimNonce).HasColumnName("claim_nonce");
+        builder.Property(l => l.ClaimNonceTimeMs).HasColumnName("claim_nonce_time_ms");
+
+        // Optimistic concurrency for token refresh (L7): a stale update loses.
+        builder.Property(l => l.TokenVersion).HasColumnName("token_version").IsConcurrencyToken();
+
         builder.HasOne(l => l.Household)
             .WithMany(h => h.RingAccountLinks)
             .HasForeignKey(l => l.HouseholdId)
             .OnDelete(DeleteBehavior.Cascade);
 
         builder.HasIndex(l => l.HouseholdId).HasDatabaseName("ix_ring_account_links_household_id");
+        // Nonce matching queries unclaimed links by account id + status.
+        builder.HasIndex(l => new { l.RingAccountId, l.ClaimStatus })
+            .HasDatabaseName("ix_ring_account_links_account_claim");
     }
 }

@@ -15,6 +15,11 @@ public sealed class RingOAuthOptions
 
     /// <summary>Public base URL of this app (APP_BASE_URL); the redirect URI derives from it.</summary>
     public string? AppBaseUrl { get; set; }
+    /// <summary>
+    /// HMAC signing key (RING_HMAC_SIGNATURE_KEY) used to verify the account-link
+    /// nonce. Same key as webhook verification; nonce uses URL-safe Base64 (not hex).
+    /// </summary>
+    public string? HmacSigningKey { get; set; }
 
     /// <summary>Path on this app that Ring redirects back to after authorization.</summary>
     public string CallbackPath { get; set; } = "/auth/ring/callback";

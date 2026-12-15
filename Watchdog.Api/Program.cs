@@ -44,6 +44,8 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
         o.AuthorizationBaseUrl = Config("RING_AUTH_BASE_URL");
         o.ClientId = Config("RING_CLIENT_ID");
         o.AppBaseUrl = Config("APP_BASE_URL");
+        // Same HMAC key as webhook verification; nonce uses URL-safe Base64.
+        o.HmacSigningKey = Config("RING_HMAC_SIGNATURE_KEY");
     });
 
     // Identity (email magic link). Email sender: log-only in Development; a real

@@ -24,9 +24,33 @@ public sealed class FakeRingApiClient : IRingApiClient
         new("fake-device-2", "Backyard", "camera", PowerType.LinePowered),
     };
 
+    /// <summary>Account id returned by GetAccountIdAsync (nonce matching keys off this).</summary>
+    public string AccountId { get; set; } = "ring-account-fake";
+
+    /// <summary>Counts claim POST/PATCH calls so tests can assert "no second Ring POST".</summary>
+    public int ConfirmCalls { get; private set; }
+    public int CompleteCalls { get; private set; }
+
     public Task<RingTokenResult> ExchangeAuthorizationCodeAsync(
-        string code, string redirectUri, CancellationToken cancellationToken = default) =>
+        string code, CancellationToken cancellationToken = default) =>
         Task.FromResult(new RingTokenResult($"access-{code}", $"refresh-{code}", _clock.UtcNow.AddHours(1), "scope-a"));
+
+    public Task<string> GetAccountIdAsync(string accessToken, CancellationToken cancellationToken = default) =>
+        Task.FromResult(AccountId);
+
+    public Task ConfirmAccountLinkAsync(
+        string accessToken, string accountIdentifier, string nonce, CancellationToken cancellationToken = default)
+    {
+        ConfirmCalls++;
+        return Task.CompletedTask;
+    }
+
+    public Task CompleteAppIntegrationAsync(
+        string accessToken, string accountIdentifier, CancellationToken cancellationToken = default)
+    {
+        CompleteCalls++;
+        return Task.CompletedTask;
+    }
 
     public Task<RingTokenResult> RefreshTokenAsync(
         string refreshToken, CancellationToken cancellationToken = default)

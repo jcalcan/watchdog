@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Watchdog.Core.Abstractions;
@@ -8,17 +9,37 @@ using Watchdog.Core.Security;
 
 namespace Watchdog.Core.Linking;
 
-/// <summary>Information the caller needs to redirect the user to Ring to authorize.</summary>
-public sealed record BeginLinkResult(string AuthorizationUrl, string State);
+/// <summary>Outcome of attempting to claim an unclaimed token via the Account Link nonce.</summary>
+public enum ClaimResult
+{
+    /// <summary>The nonce matched an unclaimed token and the integration was completed.</summary>
+    Claimed,
+
+    /// <summary>The time was stale (outside the 10-minute window).</summary>
+    StaleTime,
+
+    /// <summary>No unclaimed token matched the nonce for the derived account.</summary>
+    NoMatch,
+
+    /// <summary>A concurrent completion already claimed the token; this caller lost.</summary>
+    AlreadyClaimed,
+}
 
 /// <summary>
-/// Server-side OAuth 2.0 account-linking flow. Validates CSRF state, exchanges
-/// the authorization code through <see cref="IRingApiClient"/>, encrypts tokens
-/// at rest, and manages refresh / needs_relink. Tokens are server-to-server
-/// only and never leave this process in plaintext.
+/// One-way (Ring-driven) account linking. Ring POSTs the authorization code to
+/// our Token Exchange URL; we exchange it, resolve the Ring Account ID via
+/// /v1/users/me, and store the tokens ENCRYPTED and UNCLAIMED. Ring then
+/// redirects the user to our Account Link URL with a nonce + time, which we
+/// verify (HMAC-SHA256 over "{time_ms}:{account_id}", URL-safe Base64 no padding,
+/// constant-time) to match an unclaimed token, then claim it via POST + PATCH.
+///
+/// Tokens are server-to-server only and never leave this process in plaintext.
 /// </summary>
 public sealed class AccountLinkingService
 {
+    public static readonly TimeSpan NonceWindow = TimeSpan.FromMinutes(10);   // Ring 600s window
+    public static readonly TimeSpan UnclaimedTtl = TimeSpan.FromMinutes(15);  // cleanup horizon
+
     private readonly IAccountLinkStore _store;
     private readonly IRingApiClient _ring;
     private readonly ITokenProtector _protector;
@@ -43,26 +64,13 @@ public sealed class AccountLinkingService
     }
 
     /// <summary>
-    /// Begins linking: generates a high-entropy single-use CSRF state, stores it,
-    /// and returns the authorization URL to redirect the user to.
+    /// L1–L2. Handles the authorization code Ring POSTed to the Token Exchange
+    /// URL: exchanges it for tokens (within the 60s window), resolves the Ring
+    /// Account ID, and stores the pair ENCRYPTED and UNCLAIMED keyed by account.
+    /// The code is never logged. Returns the stored link's household id.
     /// </summary>
-    public async Task<BeginLinkResult> BeginLinkAsync(Guid householdId, CancellationToken cancellationToken = default)
-    {
-        var now = _clock.UtcNow;
-        var state = GenerateState();
-        await _store.SaveLinkStateAsync(householdId, state, now, now + _options.StateLifetime, cancellationToken);
-
-        var authorizationUrl = BuildAuthorizationUrl(state);
-        _logger.LogInformation("Began Ring account link for household {HouseholdId}", householdId);
-        return new BeginLinkResult(authorizationUrl, state);
-    }
-
-    /// <summary>
-    /// Completes linking: validates and consumes the state, exchanges the code,
-    /// encrypts and stores the tokens, and sets linked_at. Returns the household
-    /// id so the caller can trigger device discovery.
-    /// </summary>
-    public async Task<Guid> CompleteLinkAsync(string code, string state, CancellationToken cancellationToken = default)
+    public async Task<Guid> HandleTokenExchangeAsync(
+        Guid householdId, string code, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(code))
         {
@@ -70,50 +78,101 @@ public sealed class AccountLinkingService
         }
 
         var now = _clock.UtcNow;
-        var householdId = await _store.ConsumeLinkStateAsync(state ?? string.Empty, now, cancellationToken);
-        if (householdId is null)
-        {
-            // Unknown, expired, or already-used state -> reject (CSRF protection).
-            throw new InvalidOperationException("Invalid or expired OAuth state.");
-        }
+        // Exchange promptly (Ring's auth code lives ~60s). Do not log the code.
+        var tokens = await _ring.ExchangeAuthorizationCodeAsync(code, cancellationToken);
+        var accountId = await _ring.GetAccountIdAsync(tokens.AccessToken, cancellationToken);
 
-        var tokens = await _ring.ExchangeAuthorizationCodeAsync(code, _options.RedirectUri, cancellationToken);
-
-        var existing = await _store.FindLinkByHouseholdAsync(householdId.Value, cancellationToken);
-        var link = existing ?? new RingAccountLink
+        var link = new RingAccountLink
         {
             Id = Guid.NewGuid(),
-            HouseholdId = householdId.Value,
+            HouseholdId = householdId,
+            RingAccountId = accountId,
+            ClaimStatus = ClaimStatus.Unclaimed,
+            UnclaimedCreatedAt = now,
         };
-
-        // ring_account_id is an opaque identifier; its real source field is
-        // undocumented here (see IRingApiClient). Reuse the existing value when
-        // re-linking so we do not fabricate one.
-        if (string.IsNullOrEmpty(link.RingAccountId))
-        {
-            link.RingAccountId = householdId.Value.ToString("N");
-        }
-
         ApplyTokens(link, tokens);
-        link.LinkedAt = now;
-        link.UnlinkedAt = null;
-        link.NeedsRelink = false;
-
-        await _store.UpsertLinkAsync(link, cancellationToken);
-        _logger.LogInformation("Completed Ring account link for household {HouseholdId}", householdId.Value);
-        return householdId.Value;
+        await _store.AddLinkAsync(link, cancellationToken);
+        _logger.LogInformation("Stored unclaimed Ring token for household {HouseholdId}", householdId);
+        return householdId;
     }
 
     /// <summary>
-    /// Returns a valid decrypted access token for the link, refreshing it when it
-    /// is near expiry. On refresh failure the link is marked needs_relink and the
-    /// failure is surfaced (not swallowed).
+    /// L3–L6. Verifies the Account Link redirect (nonce + time), matches an
+    /// unclaimed token, and claims it (POST confirm, then PATCH completed).
+    /// <paramref name="accountIdentifier"/> MUST come from the signed-in Watchdog
+    /// account (masked/opaque), never from the browser.
+    /// </summary>
+    public async Task<ClaimResult> CompleteLinkAsync(
+        string nonce, long timeMs, string accountIdentifier, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(nonce) || string.IsNullOrWhiteSpace(accountIdentifier))
+        {
+            return ClaimResult.NoMatch;
+        }
+
+        var now = _clock.UtcNow;
+        var nonceInstant = DateTimeOffset.FromUnixTimeMilliseconds(timeMs);
+        // Reject stale time (outside the 10-minute window, in either direction).
+        if (now - nonceInstant > NonceWindow || nonceInstant - now > NonceWindow)
+        {
+            _logger.LogWarning("Account link rejected: stale time outside the nonce window.");
+            return ClaimResult.StaleTime;
+        }
+
+        // Derive the account id the nonce cryptographically binds to by trying each
+        // unclaimed token for every candidate account. The nonce is
+        // HMAC-SHA256(key, "{time_ms}:{account_id}") so only the right account_id
+        // reproduces it; we therefore check each unclaimed link's account.
+        var matched = await FindUnclaimedByNonceAsync(nonce, timeMs, cancellationToken);
+        if (matched is null)
+        {
+            _logger.LogWarning("Account link rejected: no unclaimed token matched the nonce.");
+            return ClaimResult.NoMatch;
+        }
+
+        // Concurrent-claim guard: flip UNCLAIMED -> CLAIMED under optimistic
+        // concurrency. The loser of two concurrent completions gets a conflict and
+        // makes NO second Ring POST.
+        matched.ClaimStatus = ClaimStatus.Claimed;
+        matched.ClaimNonce = nonce;
+        matched.ClaimNonceTimeMs = timeMs;
+        matched.LinkedAt = now;
+        matched.UnclaimedCreatedAt = null;
+        matched.TokenVersion += 1;
+        try
+        {
+            await _store.SaveChangesAsync(cancellationToken);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            _logger.LogInformation("Account link claim lost a concurrent race; no Ring call made.");
+            return ClaimResult.AlreadyClaimed;
+        }
+
+        // Claim with Ring: POST confirm (nonce) then PATCH completed. BOTH mandatory.
+        var accessToken = _protector.Unprotect(matched.EncryptedAccessToken);
+        await _ring.ConfirmAccountLinkAsync(accessToken, accountIdentifier, nonce, cancellationToken);
+        await _ring.CompleteAppIntegrationAsync(accessToken, accountIdentifier, cancellationToken);
+
+        _logger.LogInformation("Completed one-way account link for household {HouseholdId}", matched.HouseholdId);
+        return ClaimResult.Claimed;
+    }
+
+    /// <summary>Deletes expired unclaimed tokens (~15 min). Returns the count removed.</summary>
+    public Task<int> CleanupExpiredUnclaimedAsync(CancellationToken cancellationToken = default) =>
+        _store.DeleteExpiredUnclaimedAsync(_clock.UtcNow - UnclaimedTtl, cancellationToken);
+
+    /// <summary>
+    /// L7. Returns a valid decrypted access token for the link, refreshing it when
+    /// near expiry. Rotation is persisted atomically under optimistic concurrency:
+    /// if a concurrent refresh won, this caller re-reads and uses the stored
+    /// (newest) token instead of refreshing again. Refresh failure marks
+    /// needs_relink and throws so polling stops.
     /// </summary>
     public async Task<string> EnsureValidAccessTokenAsync(Guid linkId, CancellationToken cancellationToken = default)
     {
         var link = await _store.FindLinkByIdAsync(linkId, cancellationToken)
             ?? throw new InvalidOperationException($"No account link {linkId}.");
-
         if (link.UnlinkedAt is not null)
         {
             throw new InvalidOperationException("Account link has been unlinked.");
@@ -129,28 +188,50 @@ public sealed class AccountLinkingService
             return _protector.Unprotect(link.EncryptedAccessToken);
         }
 
+        string refreshToken;
         try
         {
-            var refreshToken = _protector.Unprotect(link.EncryptedRefreshToken);
-            var tokens = await _ring.RefreshTokenAsync(refreshToken, cancellationToken);
-            ApplyTokens(link, tokens);
+            refreshToken = _protector.Unprotect(link.EncryptedRefreshToken);
+        }
+        catch (Exception ex)
+        {
+            await MarkNeedsRelinkAsync(link, cancellationToken);
+            throw new NeedsRelinkException(link.Id, ex);
+        }
+
+        RingTokenResult tokens;
+        try
+        {
+            tokens = await _ring.RefreshTokenAsync(refreshToken, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not NeedsRelinkException)
+        {
+            await MarkNeedsRelinkAsync(link, cancellationToken);
+            throw new NeedsRelinkException(link.Id, ex);
+        }
+
+        ApplyTokens(link, tokens);
+        link.TokenVersion += 1;
+        try
+        {
             await _store.SaveChangesAsync(cancellationToken);
             _logger.LogInformation("Refreshed Ring access token for link {LinkId}", link.Id);
             return tokens.AccessToken;
         }
-        catch (Exception ex) when (ex is not NeedsRelinkException)
+        catch (ConcurrencyConflictException)
         {
-            // Surface the failure as needs_relink instead of failing silently.
-            link.NeedsRelink = true;
-            await _store.SaveChangesAsync(cancellationToken);
-            _logger.LogWarning(ex, "Token refresh failed for link {LinkId}; marked needs_relink", link.Id);
-            throw new NeedsRelinkException(link.Id, ex);
+            // A concurrent refresh won. Re-read and use the stored newest token.
+            var fresh = await _store.FindLinkByIdAsync(linkId, cancellationToken);
+            if (fresh is not null && !fresh.NeedsRelink && fresh.UnlinkedAt is null)
+            {
+                _logger.LogInformation("Refresh race lost for link {LinkId}; using stored token.", linkId);
+                return _protector.Unprotect(fresh.EncryptedAccessToken);
+            }
+            throw new NeedsRelinkException(linkId);
         }
     }
 
-    /// <summary>
-    /// Unlinks the household: clears tokens and sets unlinked_at so polling stops.
-    /// </summary>
+    /// <summary>Unlinks the household: clears tokens and sets unlinked_at so polling stops.</summary>
     public async Task UnlinkAsync(Guid linkId, CancellationToken cancellationToken = default)
     {
         var link = await _store.FindLinkByIdAsync(linkId, cancellationToken);
@@ -158,7 +239,6 @@ public sealed class AccountLinkingService
         {
             return;
         }
-
         link.EncryptedAccessToken = string.Empty;
         link.EncryptedRefreshToken = string.Empty;
         link.Scopes = null;
@@ -168,43 +248,60 @@ public sealed class AccountLinkingService
         _logger.LogInformation("Unlinked Ring account for link {LinkId}", link.Id);
     }
 
+    private async Task<RingAccountLink?> FindUnclaimedByNonceAsync(
+        string nonce, long timeMs, CancellationToken cancellationToken)
+    {
+        // The redirect carries only nonce + time; the account id is recovered by
+        // recomputing HMAC-SHA256(key, "{time_ms}:{account_id}") per unclaimed
+        // candidate (status = UNCLAIMED only). The pool stays small via cleanup.
+        var candidates = await _store.FindAllUnclaimedAsync(cancellationToken);
+        return candidates.FirstOrDefault(l => NonceMatches(nonce, timeMs, l.RingAccountId));
+    }
+
+    /// <summary>
+    /// Recomputes the nonce for a candidate account and compares it constant-time.
+    /// nonce = URLSafeBase64NoPad( HMAC-SHA256(hmac_key, "{time_ms}:{account_id}") ).
+    /// </summary>
+    public bool NonceMatches(string presentedNonce, long timeMs, string accountId)
+    {
+        if (string.IsNullOrEmpty(_options.HmacSigningKey))
+        {
+            // No key configured -> cannot verify; fail closed.
+            return false;
+        }
+        var expected = ComputeNonce(_options.HmacSigningKey!, timeMs, accountId);
+        var a = Encoding.UTF8.GetBytes(expected);
+        var b = Encoding.UTF8.GetBytes(presentedNonce);
+        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
+    }
+
+    /// <summary>HMAC-SHA256 over "{time_ms}:{account_id}", URL-safe Base64, no padding.</summary>
+    public static string ComputeNonce(string hmacKey, long timeMs, string accountId)
+    {
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(hmacKey));
+        var mac = hmac.ComputeHash(Encoding.UTF8.GetBytes($"{timeMs}:{accountId}"));
+        return Convert.ToBase64String(mac).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
+    private async Task MarkNeedsRelinkAsync(RingAccountLink link, CancellationToken cancellationToken)
+    {
+        link.NeedsRelink = true;
+        try
+        {
+            await _store.SaveChangesAsync(cancellationToken);
+        }
+        catch (ConcurrencyConflictException)
+        {
+            // Another writer touched the row; needs_relink intent still recorded by them or retried later.
+        }
+        _logger.LogWarning("Token refresh failed for link {LinkId}; marked needs_relink", link.Id);
+    }
+
     private void ApplyTokens(RingAccountLink link, RingTokenResult tokens)
     {
         link.EncryptedAccessToken = _protector.Protect(tokens.AccessToken);
         link.EncryptedRefreshToken = _protector.Protect(tokens.RefreshToken);
         link.TokenExpiresAt = tokens.ExpiresAt;
         link.Scopes = tokens.Scopes;
-    }
-
-    private string BuildAuthorizationUrl(string state)
-    {
-        // TODO(ring-docs): Authorization endpoint - the exact authorize URL and
-        // its query parameter names (response_type, client_id, redirect_uri,
-        // scope, state or Ring's equivalents) come from the Ring Partner API
-        // "OAuth 2.0 / Account Linking" doc. The base and client id are read from
-        // config/env; the parameter names below follow the OAuth 2.0 spec as a
-        // placeholder and MUST be confirmed against Ring's docs before go-live.
-        var baseUrl = (_options.AuthorizationBaseUrl ?? string.Empty).TrimEnd('/');
-        var query = new Dictionary<string, string?>
-        {
-            ["response_type"] = "code",
-            ["client_id"] = _options.ClientId,
-            ["redirect_uri"] = _options.RedirectUri,
-            ["state"] = state,
-            // ["scope"] = TODO(ring-docs): required OAuth scopes are undocumented here.
-        };
-
-        var encoded = string.Join("&", query
-            .Where(kv => !string.IsNullOrEmpty(kv.Value))
-            .Select(kv => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value!)}"));
-        return string.IsNullOrEmpty(baseUrl) ? $"?{encoded}" : $"{baseUrl}?{encoded}";
-    }
-
-    private static string GenerateState()
-    {
-        // 256 bits of entropy, URL-safe.
-        var bytes = RandomNumberGenerator.GetBytes(32);
-        return Convert.ToBase64String(bytes)
-            .Replace('+', '-').Replace('/', '_').TrimEnd('=');
     }
 }

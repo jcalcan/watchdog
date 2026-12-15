@@ -3,21 +3,22 @@ using Watchdog.Core.Domain;
 namespace Watchdog.Core.Linking;
 
 /// <summary>
-/// Persistence abstraction for OAuth account-linking state. Core defines the
+/// Persistence abstraction for one-way account-linking state. Core defines the
 /// contract; Infrastructure implements it over EF Core. Keeping this narrow lets
 /// Core services stay free of a direct EF Core dependency.
 /// </summary>
 public interface IAccountLinkStore
 {
-    /// <summary>Stores a pending CSRF <paramref name="state"/> for a begin-link request.</summary>
-    Task SaveLinkStateAsync(Guid householdId, string state, DateTimeOffset createdAt, DateTimeOffset expiresAt, CancellationToken cancellationToken = default);
+    /// <summary>Inserts a new link (typically an unclaimed one after token exchange).</summary>
+    Task AddLinkAsync(RingAccountLink link, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Atomically consumes a pending state: returns the owning household id if the
-    /// state exists and is unexpired, otherwise null. A consumed state cannot be
-    /// reused (single-use), which is part of the CSRF protection.
+    /// Returns all UNCLAIMED links (status = UNCLAIMED only, per the Ring FAQ).
+    /// Nonce matching iterates these: the redirect carries only nonce + time, so
+    /// the account id is recovered by recomputing the nonce per candidate. The
+    /// unclaimed pool is kept small by the ~15-minute cleanup.
     /// </summary>
-    Task<Guid?> ConsumeLinkStateAsync(string state, DateTimeOffset now, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<RingAccountLink>> FindAllUnclaimedAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Returns the account link for a household, or null if none exists.</summary>
     Task<RingAccountLink?> FindLinkByHouseholdAsync(Guid householdId, CancellationToken cancellationToken = default);
@@ -25,9 +26,23 @@ public interface IAccountLinkStore
     /// <summary>Returns the account link by its id, or null if none exists.</summary>
     Task<RingAccountLink?> FindLinkByIdAsync(Guid linkId, CancellationToken cancellationToken = default);
 
-    /// <summary>Inserts a new link or updates the existing one for the household.</summary>
-    Task UpsertLinkAsync(RingAccountLink link, CancellationToken cancellationToken = default);
-
-    /// <summary>Persists changes made to a tracked link (e.g. needs_relink, unlinked_at).</summary>
+    /// <summary>
+    /// Persists changes to a tracked link. Honors the optimistic-concurrency token
+    /// (token_version): throws <see cref="ConcurrencyConflictException"/> if another
+    /// writer updated the row first. Used so concurrent claims/refreshes have one winner.
+    /// </summary>
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes UNCLAIMED links whose unclaimed_created_at is older than
+    /// <paramref name="olderThan"/>. Returns the count deleted. Keeps the unclaimed
+    /// pool small (~15 min), per the Ring FAQ cleanup guidance.
+    /// </summary>
+    Task<int> DeleteExpiredUnclaimedAsync(DateTimeOffset olderThan, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Thrown when an optimistic-concurrency update loses the race.</summary>
+public sealed class ConcurrencyConflictException : Exception
+{
+    public ConcurrencyConflictException(string message) : base(message) { }
 }

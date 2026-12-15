@@ -40,48 +40,31 @@ public sealed class RingApiClient : IRingApiClient
     }
 
     public Task<RingTokenResult> ExchangeAuthorizationCodeAsync(
-        string code, string redirectUri, CancellationToken cancellationToken = default)
-    {
-        // TODO(ring-docs): Implement against the Ring Partner API OAuth 2.0 token
-        // endpoint. Needed: the token URL (relative to _options.BaseUrl), the
-        // authorization-code request parameter names, and the token response
-        // field names (access_token / refresh_token / expires_in / scope or
-        // Ring's equivalents). Doc: "OAuth 2.0 / Account Linking".
-        throw new NotImplementedException(
-            "RingApiClient.ExchangeAuthorizationCodeAsync requires the Ring Partner API 'OAuth 2.0 / Account Linking' token-endpoint doc (URL, request params, response fields). Use MockRingApiClient until available.");
-    }
+        string code, CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException("Implemented in LA1 (contract tests).");
+
+    public Task<string> GetAccountIdAsync(string accessToken, CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException("Implemented in LA2 (contract tests).");
+
+    public Task ConfirmAccountLinkAsync(
+        string accessToken, string accountIdentifier, string nonce, CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException("Implemented in LA3 (contract tests).");
+
+    public Task CompleteAppIntegrationAsync(
+        string accessToken, string accountIdentifier, CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException("Implemented in LA3 (contract tests).");
 
     public Task<RingTokenResult> RefreshTokenAsync(
-        string refreshToken, CancellationToken cancellationToken = default)
-    {
-        // TODO(ring-docs): Implement the refresh grant against the same token
-        // endpoint. Needed: refresh request params and response fields. Doc:
-        // "OAuth 2.0 / Refreshing tokens".
-        throw new NotImplementedException(
-            "RingApiClient.RefreshTokenAsync requires the Ring Partner API 'OAuth 2.0 / Refreshing tokens' doc. Use MockRingApiClient until available.");
-    }
+        string refreshToken, CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException("Implemented in LA1 (contract tests).");
 
     public Task<IReadOnlyList<RingDeviceDto>> DiscoverDevicesAsync(
-        string accessToken, CancellationToken cancellationToken = default)
-    {
-        // TODO(ring-docs): Call the device-list endpoint. Needed: the endpoint URL
-        // (relative to _options.BaseUrl), the Authorization header scheme for the
-        // access token, and the response field names mapping to RingDeviceId /
-        // Name / Kind / PowerType. Doc: "Devices / List devices".
-        throw new NotImplementedException(
-            "RingApiClient.DiscoverDevicesAsync requires the Ring Partner API 'Devices / List devices' doc (endpoint URL, auth header, response fields). Use MockRingApiClient until available.");
-    }
+        string accessToken, CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException("Implemented in LA4 (contract tests).");
 
     public Task<RingDeviceHealthDto> GetDeviceHealthAsync(
-        string accessToken, string ringDeviceId, CancellationToken cancellationToken = default)
-    {
-        // TODO(ring-docs): Call the device health/status endpoint. Needed: the
-        // endpoint URL and the response fields for online state and battery level
-        // (there is no battery webhook, so this is polled). Doc:
-        // "Devices / Device health or status".
-        throw new NotImplementedException(
-            "RingApiClient.GetDeviceHealthAsync requires the Ring Partner API 'Devices / Device health or status' doc (endpoint URL, online/battery fields). Use MockRingApiClient until available.");
-    }
+        string accessToken, string ringDeviceId, CancellationToken cancellationToken = default) =>
+        throw new NotImplementedException("Implemented in LA5 (contract tests).");
 }
 
 /// <summary>

@@ -113,6 +113,11 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
     public async Task<(Guid HouseholdId, Guid? DeviceId)> SeedLinkedHouseholdAsync(
         string ringAccountId, string? ringDeviceId = null, string deviceName = "Front Door")
     {
+        using var scope0 = Services.CreateScope();
+        var protector = scope0.ServiceProvider.GetRequiredService<Watchdog.Core.Security.ITokenProtector>();
+        var encAccess = protector.Protect("seed-access-token");
+        var encRefresh = protector.Protect("seed-refresh-token");
+
         return await WithDbAsync(async db =>
         {
             var householdId = Guid.NewGuid();
@@ -126,8 +131,9 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
                 Id = Guid.NewGuid(),
                 HouseholdId = householdId,
                 RingAccountId = ringAccountId,
-                EncryptedAccessToken = "enc-access",
-                EncryptedRefreshToken = "enc-refresh",
+                ClaimStatus = Watchdog.Core.Domain.ClaimStatus.Claimed,
+                EncryptedAccessToken = encAccess,
+                EncryptedRefreshToken = encRefresh,
                 TokenExpiresAt = Clock.UtcNow.AddHours(1),
                 LinkedAt = Clock.UtcNow,
             });
@@ -168,6 +174,34 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
         var client = CreateClient();
         client.DefaultRequestHeaders.Add("Cookie", $"wd_session={rawSession}");
         return (client, householdId);
+    }
+
+    /// <summary>
+    /// Adds an active (claimed) Ring link with encrypted tokens to an EXISTING
+    /// household, so discovery/polling can run for it.
+    /// </summary>
+    public async Task LinkExistingHouseholdAsync(Guid householdId, string ringAccountId)
+    {
+        using var scope = Services.CreateScope();
+        var protector = scope.ServiceProvider.GetRequiredService<Watchdog.Core.Security.ITokenProtector>();
+        var encAccess = protector.Protect("seed-access-token");
+        var encRefresh = protector.Protect("seed-refresh-token");
+        await WithDbAsync<object?>(async db =>
+        {
+            db.RingAccountLinks.Add(new Watchdog.Core.Domain.RingAccountLink
+            {
+                Id = Guid.NewGuid(),
+                HouseholdId = householdId,
+                RingAccountId = ringAccountId,
+                ClaimStatus = Watchdog.Core.Domain.ClaimStatus.Claimed,
+                EncryptedAccessToken = encAccess,
+                EncryptedRefreshToken = encRefresh,
+                TokenExpiresAt = Clock.UtcNow.AddHours(1),
+                LinkedAt = Clock.UtcNow,
+            });
+            await db.SaveChangesAsync();
+            return null;
+        });
     }
 
     protected override void Dispose(bool disposing)

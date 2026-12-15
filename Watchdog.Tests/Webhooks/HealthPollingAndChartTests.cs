@@ -26,6 +26,7 @@ public class HealthPollingAndChartTests
     {
         using var factory = new WebhookTestFactory();
         var (client, householdId) = await factory.SignInNewHouseholdAsync("health1@example.com");
+        await factory.LinkExistingHouseholdAsync(householdId, "ring-account-health1");
 
         await LinkAndDiscoverAsync(factory, householdId);
 
@@ -59,6 +60,7 @@ public class HealthPollingAndChartTests
     {
         using var factory = new WebhookTestFactory();
         var (client, householdId) = await factory.SignInNewHouseholdAsync("health2@example.com");
+        await factory.LinkExistingHouseholdAsync(householdId, "ring-account-health2");
         await LinkAndDiscoverAsync(factory, householdId);
         await RunPollCycleAsync(factory);
 
@@ -82,10 +84,7 @@ public class HealthPollingAndChartTests
     {
         using var scope = factory.Services.CreateScope();
         var sp = scope.ServiceProvider;
-        var linking = sp.GetRequiredService<AccountLinkingService>();
         var discovery = sp.GetRequiredService<DeviceDiscoveryService>();
-        var begin = await linking.BeginLinkAsync(householdId);
-        await linking.CompleteLinkAsync("auth-code", begin.State);
         await discovery.DiscoverAsync(householdId);
     }
 

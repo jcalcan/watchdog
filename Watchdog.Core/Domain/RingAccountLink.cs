@@ -41,6 +41,40 @@ public class RingAccountLink
     /// </summary>
     public bool NeedsRelink { get; set; }
 
+    // --- One-way account-linking lifecycle (L2-L6) ---
+
+    /// <summary>
+    /// Claim status in the one-way flow: a token is UNCLAIMED after exchange and
+    /// becomes CLAIMED once the nonce is matched and the integration completed.
+    /// Only UNCLAIMED tokens are candidates for nonce matching.
+    /// </summary>
+    public ClaimStatus ClaimStatus { get; set; } = ClaimStatus.Unclaimed;
+
+    /// <summary>When the unclaimed token was created (UTC); drives the cleanup job.</summary>
+    public DateTimeOffset? UnclaimedCreatedAt { get; set; }
+
+    /// <summary>The nonce that claimed this link (recorded to reject replay).</summary>
+    public string? ClaimNonce { get; set; }
+
+    /// <summary>The nonce's millisecond timestamp when claimed (audit/replay).</summary>
+    public long? ClaimNonceTimeMs { get; set; }
+
+    // --- L7 refresh concurrency ---
+
+    /// <summary>
+    /// Optimistic-concurrency version. Incremented on each token update so two
+    /// concurrent refreshes cannot both persist; the loser retries with the
+    /// stored (newest) pair instead of re-refreshing.
+    /// </summary>
+    public int TokenVersion { get; set; }
+
     // Navigation
     public Household? Household { get; set; }
+}
+
+/// <summary>Claim state of a one-way account link.</summary>
+public enum ClaimStatus
+{
+    Unclaimed = 0,
+    Claimed = 1,
 }

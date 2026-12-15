@@ -29,7 +29,7 @@ public sealed class MockRingApiClient : IRingApiClient
     public MockRingApiClient(IClock clock) => _clock = clock;
 
     public Task<RingTokenResult> ExchangeAuthorizationCodeAsync(
-        string code, string redirectUri, CancellationToken cancellationToken = default)
+        string code, CancellationToken cancellationToken = default)
     {
         // Fake tokens; expiry one hour out from the injected clock.
         var result = new RingTokenResult(
@@ -39,6 +39,18 @@ public sealed class MockRingApiClient : IRingApiClient
             Scopes: "mock-scope");
         return Task.FromResult(result);
     }
+
+    public Task<string> GetAccountIdAsync(string accessToken, CancellationToken cancellationToken = default) =>
+        // Deterministic fake account id derived from the token so it is stable.
+        Task.FromResult($"mock-account-{accessToken.GetHashCode():x8}");
+
+    public Task ConfirmAccountLinkAsync(
+        string accessToken, string accountIdentifier, string nonce, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask; // mock POST confirm (status -> awaiting)
+
+    public Task CompleteAppIntegrationAsync(
+        string accessToken, string accountIdentifier, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask; // mock PATCH completed
 
     public Task<RingTokenResult> RefreshTokenAsync(
         string refreshToken, CancellationToken cancellationToken = default)

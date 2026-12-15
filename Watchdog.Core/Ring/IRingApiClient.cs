@@ -14,17 +14,41 @@ namespace Watchdog.Core.Ring;
 /// </summary>
 public interface IRingApiClient
 {
-    // TODO(ring-docs): OAuth 2.0 token endpoint - exact token URL, the request
-    // parameter names (grant_type/code/redirect_uri/client_id/client_secret or
-    // Ring's equivalents), and the response field names (access_token,
-    // refresh_token, expires_in, scope or Ring's equivalents). Needed doc:
-    // Ring Partner API "OAuth 2.0 / Account Linking" (authorization-code grant).
+    // Ring cite: access_tokens.md, architecture/app-deployment.md §5.3 — one-way
+    // token exchange is POST https://oauth.ring.com/oauth/token, form-urlencoded,
+    // grant_type=authorization_code&code&client_id&client_secret (client auth in
+    // the BODY). Response: access_token, refresh_token, expires_in, scope.
     /// <summary>
-    /// Exchanges an authorization code for access/refresh tokens (server-side).
+    /// Exchanges the authorization code Ring POSTed to our Token Exchange URL for
+    /// access/refresh tokens (server-to-server, one-way flow).
     /// </summary>
     Task<RingTokenResult> ExchangeAuthorizationCodeAsync(
         string code,
-        string redirectUri,
+        CancellationToken cancellationToken = default);
+
+    // Ring cite: access_tokens.md "Account ID Retrieval" — GET /v1/users/me with
+    // the access token returns the Ring Account ID used for nonce matching and
+    // event correlation.
+    /// <summary>Resolves the Ring Account ID for an access token (GET /v1/users/me).</summary>
+    Task<string> GetAccountIdAsync(
+        string accessToken,
+        CancellationToken cancellationToken = default);
+
+    // Ring cite: app_integrations.md — POST /v1/accounts/me/app-integrations with
+    // {account_identifier, nonce} (status -> awaiting), then PATCH {status:
+    // "completed"}. Both are mandatory for one-way. DELETE is NOT used (one-way
+    // returns 403).
+    /// <summary>POST the account-link confirmation (nonce verify). Status -> awaiting.</summary>
+    Task ConfirmAccountLinkAsync(
+        string accessToken,
+        string accountIdentifier,
+        string nonce,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>PATCH the integration status to completed. Mandatory after POST.</summary>
+    Task CompleteAppIntegrationAsync(
+        string accessToken,
+        string accountIdentifier,
         CancellationToken cancellationToken = default);
 
     // TODO(ring-docs): OAuth 2.0 refresh grant - same token endpoint, the
