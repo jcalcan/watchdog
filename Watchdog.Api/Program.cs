@@ -28,12 +28,20 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     // there is no hardcoded fallback.
     builder.Services.AddTokenProtection(Config("TOKEN_ENCRYPTION_KEY"));
 
-    // Ring adapter: MOCK by default. Set Ring:UseLive=true (and provide the base
-    // URL + credentials) to wire the real client once official Ring docs exist.
+    // Ring adapter: MOCK by default (local/dev). Set Ring:UseLive=true (and provide
+    // the base URLs + credentials) to wire the real client. Production MUST NOT run
+    // the mock: startup fails if the mock would be used outside Development.
     var useLiveRing = string.Equals(Config("Ring:UseLive"), "true", StringComparison.OrdinalIgnoreCase);
+    if (!useLiveRing && !builder.Environment.IsDevelopment())
+    {
+        throw new InvalidOperationException(
+            "The mock Ring client must not be used outside Development. Set Ring:UseLive=true " +
+            "and configure RING_API_BASE_URL / RING_AUTH_BASE_URL / RING_CLIENT_ID / RING_CLIENT_SECRET.");
+    }
     builder.Services.AddRingClient(useLiveRing, new RingApiOptions
     {
         BaseUrl = Config("RING_API_BASE_URL"),
+        AuthBaseUrl = Config("RING_AUTH_BASE_URL"),
         ClientId = Config("RING_CLIENT_ID"),
         ClientSecret = Config("RING_CLIENT_SECRET"),
     });

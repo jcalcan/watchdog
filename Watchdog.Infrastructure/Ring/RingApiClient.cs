@@ -1,20 +1,30 @@
-using System.Net.Http;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Watchdog.Core.Ring;
 
 namespace Watchdog.Infrastructure.Ring;
 
 /// <summary>
-/// Real <see cref="IRingApiClient"/> skeleton for the live Ring Partner API.
-/// Base URL and credentials are read from configuration/environment ONLY
-/// (never hardcoded). Every method that needs an undocumented Ring detail
-/// throws <see cref="NotImplementedException"/> with a message naming the exact
-/// Ring Partner API doc page required. Nothing here fabricates a real endpoint,
-/// field, scope, or header. The MOCK is registered by default; this is wired in
-/// once the official Ring docs are available.
+/// Live <see cref="IRingApiClient"/> over the Ring Partner API.
+///
+/// Endpoints and request/response shapes are taken from the Ring Appstore
+/// Knowledge MCP docs (cited per method): token exchange/refresh at
+/// <c>oauth.ring.com/oauth/token</c> (form-urlencoded, client id+secret in the
+/// body), and the API at <c>api.amazonvision.com</c> (Bearer, JSON / JSON:API).
+/// Base URLs and credentials come from configuration/env ONLY (no hardcoded
+/// fallback). Any field not yet confirmed stays behind a TODO(ring-docs) with
+/// its office-hours question; fields used below are the documented ones.
+///
+/// Uses the injected <see cref="HttpClient"/> (from IHttpClientFactory) with a
+/// request timeout, honors cancellation, and retries 429/5xx with capped
+/// exponential backoff respecting Retry-After. Tokens and secrets are never logged.
 /// </summary>
 public sealed class RingApiClient : IRingApiClient
 {
+    private const int MaxRetries = 3;
+
     private readonly HttpClient _httpClient;
     private readonly RingApiOptions _options;
     private readonly ILogger<RingApiClient> _logger;
@@ -25,56 +35,282 @@ public sealed class RingApiClient : IRingApiClient
         _options = options;
         _logger = logger;
 
-        // Base URL and credentials come from config/env only. Fail loudly if the
-        // real client is used without them, rather than guessing a Ring URL.
         if (string.IsNullOrWhiteSpace(_options.BaseUrl))
         {
             throw new InvalidOperationException(
-                "RING_API_BASE_URL is not configured. The real Ring API base URL must come from configuration; it is never hardcoded.");
+                "RING_API_BASE_URL is not configured. The Ring API base URL must come from configuration; it is never hardcoded.");
+        }
+        if (string.IsNullOrWhiteSpace(_options.AuthBaseUrl))
+        {
+            throw new InvalidOperationException(
+                "RING_AUTH_BASE_URL is not configured (the OAuth token endpoint base).");
         }
         if (string.IsNullOrWhiteSpace(_options.ClientId) || string.IsNullOrWhiteSpace(_options.ClientSecret))
         {
-            throw new InvalidOperationException(
-                "RING_CLIENT_ID / RING_CLIENT_SECRET are not configured.");
+            throw new InvalidOperationException("RING_CLIENT_ID / RING_CLIENT_SECRET are not configured.");
+        }
+        if (_httpClient.Timeout == TimeSpan.Zero || _httpClient.Timeout == Timeout.InfiniteTimeSpan)
+        {
+            _httpClient.Timeout = TimeSpan.FromSeconds(30);
         }
     }
 
-    public Task<RingTokenResult> ExchangeAuthorizationCodeAsync(
-        string code, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Implemented in LA1 (contract tests).");
+    // Ring cite: access_tokens.md, app-deployment.md §5.3 — POST {auth}/oauth/token,
+    // application/x-www-form-urlencoded, grant_type=authorization_code&code&
+    // client_id&client_secret (client auth in the body). Response: access_token,
+    // refresh_token, expires_in (seconds), scope.
+    public async Task<RingTokenResult> ExchangeAuthorizationCodeAsync(
+        string code, CancellationToken cancellationToken = default)
+    {
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code",
+            ["code"] = code,
+            ["client_id"] = _options.ClientId!,
+            ["client_secret"] = _options.ClientSecret!,
+        };
+        return await PostTokenAsync(form, cancellationToken);
+    }
 
-    public Task<string> GetAccountIdAsync(string accessToken, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Implemented in LA2 (contract tests).");
+    // Ring cite: refresh_tokens.md — same endpoint, grant_type=refresh_token.
+    public async Task<RingTokenResult> RefreshTokenAsync(
+        string refreshToken, CancellationToken cancellationToken = default)
+    {
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "refresh_token",
+            ["refresh_token"] = refreshToken,
+            ["client_id"] = _options.ClientId!,
+            ["client_secret"] = _options.ClientSecret!,
+        };
+        return await PostTokenAsync(form, cancellationToken);
+    }
 
-    public Task ConfirmAccountLinkAsync(
-        string accessToken, string accountIdentifier, string nonce, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Implemented in LA3 (contract tests).");
+    private async Task<RingTokenResult> PostTokenAsync(
+        Dictionary<string, string> form, CancellationToken cancellationToken)
+    {
+        var url = Combine(_options.AuthBaseUrl!, "/oauth/token");
+        using var response = await SendWithRetryAsync(
+            () => new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(form) },
+            cancellationToken);
+        await EnsureSuccessAsync(response, "token");
 
-    public Task CompleteAppIntegrationAsync(
-        string accessToken, string accountIdentifier, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Implemented in LA3 (contract tests).");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        var root = doc.RootElement;
+        var accessToken = root.GetProperty("access_token").GetString()!;
+        var refreshToken = root.GetProperty("refresh_token").GetString()!;
+        var expiresIn = root.TryGetProperty("expires_in", out var e) ? e.GetInt32() : 14400;
+        var scope = root.TryGetProperty("scope", out var s) ? s.GetString() : null;
+        return new RingTokenResult(accessToken, refreshToken, DateTimeOffset.UtcNow.AddSeconds(expiresIn), scope);
+    }
 
-    public Task<RingTokenResult> RefreshTokenAsync(
-        string refreshToken, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Implemented in LA1 (contract tests).");
+    // Ring cite: access_tokens.md "Account ID Retrieval" — GET {api}/v1/users/me,
+    // Bearer. TODO(ring-docs): the exact JSON field carrying the account id is not
+    // nailed down in the retrieved docs (OH#: users/me payload). We read data.id
+    // (JSON:API) and fall back to account_id; confirm at office hours.
+    public async Task<string> GetAccountIdAsync(string accessToken, CancellationToken cancellationToken = default)
+    {
+        var url = Combine(_options.BaseUrl!, "/v1/users/me");
+        using var response = await SendWithRetryAsync(
+            () => Authorized(HttpMethod.Get, url, accessToken), cancellationToken);
+        await EnsureSuccessAsync(response, "users/me");
 
-    public Task<IReadOnlyList<RingDeviceDto>> DiscoverDevicesAsync(
-        string accessToken, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Implemented in LA4 (contract tests).");
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        var root = doc.RootElement;
+        if (root.TryGetProperty("data", out var data) && data.TryGetProperty("id", out var id))
+        {
+            return id.GetString()!;
+        }
+        if (root.TryGetProperty("account_id", out var acct))
+        {
+            return acct.GetString()!;
+        }
+        throw new RingApiException("users/me response did not contain a recognizable account id.");
+    }
 
-    public Task<RingDeviceHealthDto> GetDeviceHealthAsync(
-        string accessToken, string ringDeviceId, CancellationToken cancellationToken = default) =>
-        throw new NotImplementedException("Implemented in LA5 (contract tests).");
+    // Ring cite: app_integrations.md — POST {api}/v1/accounts/me/app-integrations,
+    // Bearer, JSON { account_identifier, nonce }. Status -> awaiting.
+    public async Task ConfirmAccountLinkAsync(
+        string accessToken, string accountIdentifier, string nonce, CancellationToken cancellationToken = default)
+    {
+        var url = Combine(_options.BaseUrl!, "/v1/accounts/me/app-integrations");
+        using var response = await SendWithRetryAsync(() =>
+        {
+            var req = Authorized(HttpMethod.Post, url, accessToken);
+            req.Content = JsonContent.Create(new { account_identifier = accountIdentifier, nonce });
+            return req;
+        }, cancellationToken);
+        await EnsureSuccessAsync(response, "app-integrations POST");
+    }
+
+    // Ring cite: app_integrations.md — PATCH {api}/v1/accounts/me/app-integrations,
+    // Bearer, JSON { account_identifier, status: "completed" }. Mandatory after POST.
+    public async Task CompleteAppIntegrationAsync(
+        string accessToken, string accountIdentifier, CancellationToken cancellationToken = default)
+    {
+        var url = Combine(_options.BaseUrl!, "/v1/accounts/me/app-integrations");
+        using var response = await SendWithRetryAsync(() =>
+        {
+            var req = Authorized(HttpMethod.Patch, url, accessToken);
+            req.Content = JsonContent.Create(new { account_identifier = accountIdentifier, status = "completed" });
+            return req;
+        }, cancellationToken);
+        await EnsureSuccessAsync(response, "app-integrations PATCH");
+    }
+
+    // Ring cite: device_discovery.md, capabilities.md — GET {api}/v1/devices?include=
+    // status,capabilities, Bearer, JSON:API. id opaque, attributes.name; included
+    // device-status.online, device-capabilities.battery_status (present => battery).
+    public async Task<IReadOnlyList<RingDeviceDto>> DiscoverDevicesAsync(
+        string accessToken, CancellationToken cancellationToken = default)
+    {
+        var url = Combine(_options.BaseUrl!, "/v1/devices?include=status,capabilities");
+        using var response = await SendWithRetryAsync(
+            () => Authorized(HttpMethod.Get, url, accessToken), cancellationToken);
+        await EnsureSuccessAsync(response, "devices");
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        var root = doc.RootElement;
+
+        // Map included device-capabilities by id for power-type derivation.
+        var batteryByCapId = new HashSet<string>(StringComparer.Ordinal);
+        if (root.TryGetProperty("included", out var included) && included.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var inc in included.EnumerateArray())
+            {
+                if (inc.TryGetProperty("type", out var t) && t.GetString() == "device-capabilities"
+                    && inc.TryGetProperty("attributes", out var attrs)
+                    && attrs.TryGetProperty("battery_status", out var bs)
+                    && bs.ValueKind != JsonValueKind.Null
+                    && inc.TryGetProperty("id", out var cid))
+                {
+                    batteryByCapId.Add(cid.GetString()!);
+                }
+            }
+        }
+
+        var devices = new List<RingDeviceDto>();
+        if (root.TryGetProperty("data", out var dataArr) && dataArr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var d in dataArr.EnumerateArray())
+            {
+                var id = d.GetProperty("id").GetString()!;
+                var name = d.TryGetProperty("attributes", out var da) && da.TryGetProperty("name", out var n)
+                    ? n.GetString() ?? string.Empty : string.Empty;
+
+                // Derive power type from capabilities.battery_status presence.
+                // Default Unknown (do NOT infer device type from capability keys).
+                var power = Watchdog.Core.Domain.PowerType.Unknown;
+                if (d.TryGetProperty("relationships", out var rel)
+                    && rel.TryGetProperty("capabilities", out var caps)
+                    && caps.TryGetProperty("data", out var capData)
+                    && capData.TryGetProperty("id", out var capId))
+                {
+                    power = batteryByCapId.Contains(capId.GetString()!)
+                        ? Watchdog.Core.Domain.PowerType.Battery
+                        : Watchdog.Core.Domain.PowerType.LinePowered;
+                }
+
+                // TODO(ring-docs): there is no documented device "kind" field
+                // (OH#19). Leave null; it is a Watchdog-derived value elsewhere.
+                devices.Add(new RingDeviceDto(id, name, Kind: null, power));
+            }
+        }
+        return devices;
+    }
+
+    // Ring cite: device_discovery/status.md — GET {api}/v1/devices/{id}/status,
+    // Bearer. attributes.online always present; battery_status.percentage (battery
+    // only); 255 and absent => null (do not chart 255).
+    public async Task<RingDeviceHealthDto> GetDeviceHealthAsync(
+        string accessToken, string ringDeviceId, CancellationToken cancellationToken = default)
+    {
+        var url = Combine(_options.BaseUrl!, $"/v1/devices/{Uri.EscapeDataString(ringDeviceId)}/status");
+        using var response = await SendWithRetryAsync(
+            () => Authorized(HttpMethod.Get, url, accessToken), cancellationToken);
+        await EnsureSuccessAsync(response, "device status");
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        var attrs = doc.RootElement.GetProperty("data").GetProperty("attributes");
+        var online = attrs.TryGetProperty("online", out var o) && o.GetBoolean();
+
+        int? battery = null;
+        if (attrs.TryGetProperty("battery_status", out var bs) && bs.ValueKind == JsonValueKind.Object
+            && bs.TryGetProperty("percentage", out var pct) && pct.ValueKind == JsonValueKind.Number)
+        {
+            var value = pct.GetInt32();
+            // 255 is the 0xFF sentinel on line-powered devices; store null, never 255.
+            battery = value == 255 ? null : value;
+        }
+        return new RingDeviceHealthDto(online, battery);
+    }
+
+    private HttpRequestMessage Authorized(HttpMethod method, string url, string accessToken)
+    {
+        var req = new HttpRequestMessage(method, url);
+        req.Headers.TryAddWithoutValidation("Authorization", $"Bearer {accessToken}");
+        return req;
+    }
+
+    /// <summary>
+    /// Sends a request built by <paramref name="build"/> (re-invoked per attempt),
+    /// retrying 429 and 5xx with capped exponential backoff that respects a
+    /// Retry-After header. The factory rebuilds the request because a message
+    /// cannot be resent.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendWithRetryAsync(
+        Func<HttpRequestMessage> build, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            using var request = build();
+            var response = await _httpClient.SendAsync(request, cancellationToken);
+            var retryable = response.StatusCode == (HttpStatusCode)429
+                || (int)response.StatusCode >= 500;
+            if (!retryable || attempt >= MaxRetries)
+            {
+                return response;
+            }
+
+            var delay = response.Headers.RetryAfter?.Delta
+                ?? TimeSpan.FromMilliseconds(200 * Math.Pow(2, attempt));
+            response.Dispose();
+            _logger.LogWarning("Ring call returned {Status}; retry {Attempt} after {Delay}ms",
+                (int)response.StatusCode, attempt + 1, delay.TotalMilliseconds);
+            await Task.Delay(delay, cancellationToken);
+        }
+    }
+
+    private static async Task EnsureSuccessAsync(HttpResponseMessage response, string what)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+        // Map without leaking tokens/secrets: include status + endpoint label only.
+        var status = (int)response.StatusCode;
+        throw new RingApiException($"Ring {what} call failed with HTTP {status}.", status);
+    }
+
+    private static string Combine(string baseUrl, string path) => $"{baseUrl.TrimEnd('/')}{path}";
+}
+
+/// <summary>Error from a Ring API call. Carries the HTTP status, never tokens/secrets.</summary>
+public sealed class RingApiException : Exception
+{
+    public int? StatusCode { get; }
+    public RingApiException(string message, int? statusCode = null) : base(message) => StatusCode = statusCode;
 }
 
 /// <summary>
-/// Options for the real Ring client. All values come from configuration/env:
-/// RING_API_BASE_URL, RING_CLIENT_ID, RING_CLIENT_SECRET. No defaults are baked
-/// in so the real client cannot run against an invented URL.
+/// Options for the live Ring client. All values come from configuration/env:
+/// RING_API_BASE_URL (api.amazonvision.com), RING_AUTH_BASE_URL (oauth.ring.com),
+/// RING_CLIENT_ID, RING_CLIENT_SECRET. No defaults are baked in.
 /// </summary>
 public sealed class RingApiOptions
 {
     public string? BaseUrl { get; set; }
+    public string? AuthBaseUrl { get; set; }
     public string? ClientId { get; set; }
     public string? ClientSecret { get; set; }
 }
