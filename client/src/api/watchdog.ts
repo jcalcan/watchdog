@@ -3,13 +3,34 @@
 // SKILL RULE: the React client NEVER calls Ring directly and NEVER sees Ring
 // tokens or secrets. It only talks to the Watchdog backend, which is the single
 // server-to-server integration point with Ring. Every type here mirrors the
-// backend dashboard DTOs (Watchdog.Core/Dashboard/DashboardQueries.cs), rendered
-// as camelCase JSON by ASP.NET Core's default serializer.
+// backend dashboard DTOs, rendered as camelCase JSON by ASP.NET Core's default
+// serializer.
+//
+// All requests send cookies with `credentials: 'include'` so the session
+// cookie (and the wd_csrf cookie) travel with every call. Mutating auth calls
+// additionally echo the wd_csrf cookie in an X-CSRF-Token header.
 
 // Base URL of the Watchdog API. Comes from a Vite env var so staging/prod can
 // point at the real host; defaults to the local dev backend.
 const API_BASE_URL: string =
-  import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5000'
+  import.meta.env.VITE_API_BASE_URL ?? "http://localhost:5000";
+
+/**
+ * Thrown when any data call returns 401. Callers at the screen level catch this
+ * specifically and route the user back to the sign-in screen with a
+ * "your session expired" message.
+ */
+export class SessionExpiredError extends Error {
+  constructor(message = "Your session expired. Please sign in again.") {
+    super(message);
+    this.name = "SessionExpiredError";
+  }
+}
+
+/** True when an error is (or wraps) a 401 session-expiry. */
+export function isSessionExpired(error: unknown): boolean {
+  return error instanceof SessionExpiredError;
+}
 
 /**
  * How a device is powered. Mirrors Watchdog.Core.Domain.PowerType, which the
@@ -21,78 +42,203 @@ export const PowerType = {
   Unknown: 0,
   Battery: 1,
   LinePowered: 2,
-} as const
+} as const;
 
-export type PowerType = (typeof PowerType)[keyof typeof PowerType]
+export type PowerType = (typeof PowerType)[keyof typeof PowerType];
 
 /** Human-readable label for a {@link PowerType} value. */
 export function powerTypeLabel(powerType: PowerType): string {
   switch (powerType) {
     case PowerType.Battery:
-      return 'Battery'
+      return "Battery";
     case PowerType.LinePowered:
-      return 'Line-powered'
+      return "Line-powered";
     default:
-      return 'Unknown'
+      return "Unknown";
   }
 }
 
 /**
- * A device as shown in the dashboard list. Mirrors the API's DeviceView record:
- * id, ringDeviceId, name, kind, powerType, lastOnlineState, lastSeenAt,
- * latestBatteryPercent.
+ * A device as shown in the dashboard list. Mirrors the API's DeviceView record.
+ * `removedAt` is set when the device has been removed from the household; the
+ * backend does not yet guarantee the field, so a missing/undefined value is
+ * treated as "not removed".
  */
 export interface Device {
-  id: string
-  ringDeviceId: string
-  name: string
-  kind: string | null
-  powerType: PowerType
+  id: string;
+  ringDeviceId: string;
+  name: string;
+  kind: string | null;
+  powerType: PowerType;
   /** null when the device's online state has never been observed. */
-  lastOnlineState: boolean | null
-  lastSeenAt: string | null
+  lastOnlineState: boolean | null;
+  lastSeenAt: string | null;
   /** Latest polled/observed battery %; null when the device reports no battery. */
-  latestBatteryPercent: number | null
+  latestBatteryPercent: number | null;
+  /** ISO timestamp when the device was removed; null/undefined means present. */
+  removedAt?: string | null;
+}
+
+/** Latest signal reading for a device, or null when none is available. */
+export interface SignalReading {
+  sampledAt: string;
+  value: number;
+}
+
+/** History series for one device, as returned by the /history endpoint. */
+export interface DeviceHistory {
+  battery: { sampledAt: string; batteryPercent: number }[];
+  online: { sampledAt: string; online: boolean }[];
+  signal: { sampledAt: string; value: number }[];
+}
+
+/** The four link states the Link screen can render. */
+export const LinkState = {
+  Unlinked: "unlinked",
+  Awaiting: "awaiting",
+  Claimed: "claimed",
+  NeedsRelink: "needs_relink",
+} as const;
+
+export type LinkState = (typeof LinkState)[keyof typeof LinkState];
+
+/** Result of GET /auth/me when signed in. */
+export interface Me {
+  userId: string;
+  householdId: string;
+}
+
+/** Reads the value of a cookie by name from document.cookie, or null. */
+function readCookie(name: string): string | null {
+  const match = document.cookie
+    .split("; ")
+    .find((row) => row.startsWith(`${name}=`));
+  return match ? decodeURIComponent(match.slice(name.length + 1)) : null;
 }
 
 /**
- * One health sample point for charting. Mirrors the API's HealthSampleView
- * record: sampledAt, onlineState, batteryPercent, source. `source` is the
- * stringified HealthSampleSource ("Webhook" | "Poll").
+ * Core fetch wrapper. Always sends cookies. Maps 401 to SessionExpiredError so
+ * every screen can treat an expired session uniformly. Other non-2xx responses
+ * throw a generic Error with the status.
  */
-export interface HealthSample {
-  sampledAt: string
-  onlineState: boolean
-  batteryPercent: number | null
-  source: string
+async function request(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    credentials: "include",
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...(init.headers ?? {}),
+    },
+  });
+  if (response.status === 401) {
+    throw new SessionExpiredError();
+  }
+  return response;
 }
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: { Accept: 'application/json' },
-    signal,
-  })
+  const response = await request(path, { signal });
   if (!response.ok) {
-    throw new Error(`Request to ${path} failed: ${response.status} ${response.statusText}`)
+    throw new Error(
+      `Request to ${path} failed: ${response.status} ${response.statusText}`,
+    );
   }
-  return (await response.json()) as T
+  return (await response.json()) as T;
 }
 
-/** GET /api/devices — the household's devices with online state and battery. */
-export function fetchDevices(signal?: AbortSignal): Promise<Device[]> {
-  return getJson<Device[]>('/api/devices', signal)
+// --- Auth -----------------------------------------------------------------
+
+/**
+ * POST /auth/request-link — ask the backend to email a magic link. The backend
+ * always returns 202 and never reveals whether the account exists, so callers
+ * must show a neutral confirmation regardless of the response.
+ */
+export async function requestMagicLink(email: string): Promise<void> {
+  await request("/auth/request-link", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  // Intentionally ignore the response body/status detail: the UX is neutral.
+}
+
+/** GET /auth/me — resolves to the session identity, or null when not signed in. */
+export async function fetchMe(signal?: AbortSignal): Promise<Me | null> {
+  try {
+    return await getJson<Me>("/auth/me", signal);
+  } catch (error) {
+    if (isSessionExpired(error)) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 /**
- * GET /api/devices/{id}/health — stored health samples for one device, ordered
- * by sampledAt. This is the data the Week-1 health chart renders from.
+ * POST /auth/signout — ends the session. Sends the CSRF header echoing the
+ * wd_csrf cookie, as the backend requires for mutating auth calls.
  */
-export function fetchDeviceHealth(
+export async function signOut(): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/auth/signout", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (!response.ok) {
+    throw new Error(`Sign out failed: ${response.status}`);
+  }
+}
+
+// --- Ring link ------------------------------------------------------------
+
+/**
+ * POST /auth/ring/unlink — disconnect the linked Ring account. Mutating, so it
+ * sends the X-CSRF-Token header echoing the wd_csrf cookie.
+ */
+export async function unlinkRing(): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/auth/ring/unlink", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (!response.ok) {
+    throw new Error(`Unlink failed: ${response.status}`);
+  }
+}
+
+// --- Devices --------------------------------------------------------------
+
+/** GET /api/devices — the household's devices with online state and battery. */
+export function fetchDevices(signal?: AbortSignal): Promise<Device[]> {
+  return getJson<Device[]>("/api/devices", signal);
+}
+
+/** True when a device has been removed from the household. */
+export function isRemoved(device: Device): boolean {
+  return device.removedAt != null;
+}
+
+/**
+ * GET /api/devices/{id}/history?from&to — battery, online and signal series for
+ * one device. `from`/`to` are optional ISO timestamps; when omitted the backend
+ * applies its default window. Battery series already excludes null readings
+ * server-side. A 400 (invalid range) or 404 (unknown device) surfaces as an
+ * Error; a 401 surfaces as SessionExpiredError.
+ */
+export function fetchDeviceHistory(
   deviceId: string,
+  range?: { from?: string; to?: string },
   signal?: AbortSignal,
-): Promise<HealthSample[]> {
-  return getJson<HealthSample[]>(
-    `/api/devices/${encodeURIComponent(deviceId)}/health`,
-    signal,
-  )
+): Promise<DeviceHistory> {
+  const params = new URLSearchParams();
+  if (range?.from) params.set("from", range.from);
+  if (range?.to) params.set("to", range.to);
+  const query = params.toString();
+  const path = `/api/devices/${encodeURIComponent(deviceId)}/history${
+    query ? `?${query}` : ""
+  }`;
+  return getJson<DeviceHistory>(path, signal);
 }

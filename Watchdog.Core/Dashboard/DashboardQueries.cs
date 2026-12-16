@@ -11,7 +11,8 @@ public sealed record DeviceView(
     PowerType PowerType,
     bool? LastOnlineState,
     DateTimeOffset? LastSeenAt,
-    int? LatestBatteryPercent);
+    int? LatestBatteryPercent,
+    DateTimeOffset? RemovedAt);
 
 /// <summary>A single health sample point for charting.</summary>
 public sealed record HealthSampleView(

@@ -8,9 +8,58 @@
   gap: 1.5rem;
 }
 
+.wd-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
 .wd-header h1 {
   margin: 0;
   font-size: 1.75rem;
+}
+
+.wd-signout {
+  flex: none;
+}
+
+.wd-main-single {
+  grid-template-columns: 1fr;
+}
+
+.wd-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 360px;
+}
+
+.wd-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.wd-field input {
+  padding: 0.5rem;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+}
+
+.wd-badge-removed {
+  background: #fef3c7;
+  color: #92400e;
+  margin-left: 0.5rem;
+}
+
+.wd-link-connected {
+  color: #166534;
+}
+
+.wd-device-signal {
+  color: #6b7280;
+  font-size: 0.85rem;
 }
 
 .wd-subtitle {

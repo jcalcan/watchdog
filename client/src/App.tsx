@@ -1,24 +1,109 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import DeviceList from './components/DeviceList'
 import DeviceHealthChart from './components/DeviceHealthChart'
 import Footer from './components/Footer'
-import type { Device } from './api/watchdog'
+import SignIn from './screens/SignIn'
+import LinkScreen from './screens/LinkScreen'
+import {
+  fetchMe,
+  isSessionExpired,
+  LinkState,
+  signOut,
+  type Device,
+  type Me,
+} from './api/watchdog'
 import './App.css'
 
+type AuthState =
+  | { status: 'checking' }
+  | { status: 'signed-out'; message: string | null }
+  | { status: 'signed-in'; me: Me }
+
+const SESSION_EXPIRED_MESSAGE = 'Your session expired. Please sign in again.'
+
 /**
- * Watchdog dashboard shell for Health Guardian: a device list on the left and
- * the selected device's health chart on the right. The footer disclaimer is
- * always visible.
+ * Watchdog dashboard shell. Decides between the sign-in screen (R1) and the
+ * authenticated dashboard (devices + health + Ring link). A 401 from any data
+ * call routes the user back to sign-in with a "your session expired" message,
+ * handled centrally via `handleSessionExpired`.
  */
 function App() {
+  const [auth, setAuth] = useState<AuthState>({ status: 'checking' })
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null)
+
+  // TODO: drive this from GET /api/ring/link-status once the backend exposes it.
+  // No link-state endpoint exists yet, so the state is held locally and defaults
+  // to "claimed" for signed-in households. Replace with a fetch on mount.
+  const [linkState, setLinkState] = useState<LinkState>(LinkState.Claimed)
+
+  const handleSessionExpired = useCallback(() => {
+    setSelectedDevice(null)
+    setAuth({ status: 'signed-out', message: SESSION_EXPIRED_MESSAGE })
+  }, [])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchMe(controller.signal)
+      .then((me) => {
+        if (controller.signal.aborted) return
+        setAuth(
+          me
+            ? { status: 'signed-in', me }
+            : { status: 'signed-out', message: null },
+        )
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        if (isSessionExpired(err)) {
+          setAuth({ status: 'signed-out', message: SESSION_EXPIRED_MESSAGE })
+          return
+        }
+        setAuth({ status: 'signed-out', message: null })
+      })
+    return () => controller.abort()
+  }, [])
+
+  async function handleSignOut() {
+    try {
+      await signOut()
+    } catch {
+      // Even if the call fails, drop the client-side session view.
+    }
+    setSelectedDevice(null)
+    setAuth({ status: 'signed-out', message: null })
+  }
+
+  if (auth.status === 'checking') {
+    return (
+      <div className="wd-app">
+        <main className="wd-main wd-main-single">
+          <p className="wd-status">Loading…</p>
+        </main>
+        <Footer />
+      </div>
+    )
+  }
+
+  if (auth.status === 'signed-out') {
+    return <SignIn sessionExpiredMessage={auth.message} />
+  }
 
   return (
     <div className="wd-app">
       <header className="wd-header">
-        <h1>Watchdog for Ring</h1>
-        <p className="wd-subtitle">Health Guardian — device status and history</p>
+        <div>
+          <h1>Watchdog for Ring</h1>
+          <p className="wd-subtitle">Health Guardian — device status and history</p>
+        </div>
+        <button type="button" className="wd-signout" onClick={handleSignOut}>
+          Sign out
+        </button>
       </header>
+
+      <LinkScreen
+        linkState={linkState}
+        onUnlinked={() => setLinkState(LinkState.Unlinked)}
+      />
 
       <main className="wd-main">
         <section className="wd-panel wd-panel-devices" aria-label="Devices">
@@ -26,6 +111,7 @@ function App() {
           <DeviceList
             selectedDeviceId={selectedDevice?.id ?? null}
             onSelect={setSelectedDevice}
+            onSessionExpired={handleSessionExpired}
           />
         </section>
 
@@ -34,6 +120,7 @@ function App() {
             <DeviceHealthChart
               deviceId={selectedDevice.id}
               deviceName={selectedDevice.name}
+              onSessionExpired={handleSessionExpired}
             />
           ) : (
             <p className="wd-status">Select a device to see its health history.</p>

@@ -9,43 +9,74 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { fetchDeviceHealth, type HealthSample } from '../api/watchdog'
+import {
+  fetchDeviceHistory,
+  isSessionExpired,
+  type DeviceHistory,
+} from '../api/watchdog'
 
 interface DeviceHealthChartProps {
   deviceId: string
   deviceName: string
+  /** Called when a data call returns 401 so the app can route to sign-in. */
+  onSessionExpired: () => void
 }
 
 interface ChartPoint {
   /** Epoch millis of the sample, used for the time axis. */
   t: number
-  label: string
   batteryPercent: number | null
   /** Online state projected onto 0..100 so it shares the battery axis. */
-  onlineValue: number
-}
-
-function toChartPoints(samples: HealthSample[]): ChartPoint[] {
-  return samples.map((sample) => {
-    const date = new Date(sample.sampledAt)
-    return {
-      t: date.getTime(),
-      label: date.toLocaleString(),
-      batteryPercent: sample.batteryPercent,
-      onlineValue: sample.onlineState ? 100 : 0,
-    }
-  })
+  onlineValue: number | null
+  /** Signal strength value as reported by the backend. */
+  signal: number | null
 }
 
 /**
- * Health Guardian time-series chart. Loads /api/devices/{id}/health for the
- * selected device and plots battery % and online/offline over sampled_at from
- * the STORED samples the API returns (the Week-1 charting exit behavior). The
- * online line is scaled to 0 (offline) / 100 (online) so it shares the 0..100
- * axis with battery.
+ * Merge the three independent series (battery, online, signal) into one set of
+ * chart points keyed by timestamp. Each series contributes only its own field;
+ * missing fields stay null so recharts can connectNulls across gaps.
  */
-export function DeviceHealthChart({ deviceId, deviceName }: DeviceHealthChartProps) {
-  const [samples, setSamples] = useState<HealthSample[]>([])
+function toChartPoints(history: DeviceHistory): ChartPoint[] {
+  const byTime = new Map<number, ChartPoint>()
+
+  function pointAt(sampledAt: string): ChartPoint {
+    const t = new Date(sampledAt).getTime()
+    let point = byTime.get(t)
+    if (!point) {
+      point = { t, batteryPercent: null, onlineValue: null, signal: null }
+      byTime.set(t, point)
+    }
+    return point
+  }
+
+  for (const b of history.battery) {
+    // Backend already excludes null battery readings from this series.
+    pointAt(b.sampledAt).batteryPercent = b.batteryPercent
+  }
+  for (const o of history.online) {
+    pointAt(o.sampledAt).onlineValue = o.online ? 100 : 0
+  }
+  for (const s of history.signal) {
+    pointAt(s.sampledAt).signal = s.value
+  }
+
+  return [...byTime.values()].sort((a, b) => a.t - b.t)
+}
+
+/**
+ * R3 — Health Guardian time-series chart. Loads /api/devices/{id}/history for
+ * the selected device and plots battery %, online/offline, and signal history
+ * with recharts. The online line is scaled to 0 (offline) / 100 (online). A
+ * 401 routes the app back to sign-in via onSessionExpired; loading, empty and
+ * error states are all surfaced.
+ */
+export function DeviceHealthChart({
+  deviceId,
+  deviceName,
+  onSessionExpired,
+}: DeviceHealthChartProps) {
+  const [history, setHistory] = useState<DeviceHistory | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -53,31 +84,44 @@ export function DeviceHealthChart({ deviceId, deviceName }: DeviceHealthChartPro
     const controller = new AbortController()
     setLoading(true)
     setError(null)
-    fetchDeviceHealth(deviceId, controller.signal)
+    fetchDeviceHistory(deviceId, undefined, controller.signal)
       .then((loaded) => {
-        setSamples(loaded)
+        setHistory(loaded)
         setLoading(false)
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) {
           return
         }
-        setError(err instanceof Error ? err.message : 'Failed to load health samples.')
+        if (isSessionExpired(err)) {
+          onSessionExpired()
+          return
+        }
+        setError(
+          err instanceof Error ? err.message : 'Failed to load health history.',
+        )
         setLoading(false)
       })
     return () => controller.abort()
-  }, [deviceId])
+  }, [deviceId, onSessionExpired])
 
-  const points = useMemo(() => toChartPoints(samples), [samples])
+  const points = useMemo(
+    () => (history ? toChartPoints(history) : []),
+    [history],
+  )
 
   if (loading) {
     return <p className="wd-status">Loading health history…</p>
   }
   if (error) {
-    return <p className="wd-status wd-error">Could not load health history: {error}</p>
+    return (
+      <p className="wd-status wd-error">Could not load health history: {error}</p>
+    )
   }
   if (points.length === 0) {
-    return <p className="wd-status">No health samples recorded yet for {deviceName}.</p>
+    return (
+      <p className="wd-status">No health samples recorded yet for {deviceName}.</p>
+    )
   }
 
   return (
@@ -93,12 +137,15 @@ export function DeviceHealthChart({ deviceId, deviceName }: DeviceHealthChartPro
             scale="time"
             tickFormatter={(value: number) => new Date(value).toLocaleDateString()}
           />
-          <YAxis domain={[0, 100]} tickFormatter={(value: number) => `${value}`} />
+          <YAxis tickFormatter={(value: number) => `${value}`} />
           <Tooltip
             labelFormatter={(value) => new Date(value as number).toLocaleString()}
             formatter={(value, name) => {
               if (name === 'Online') {
                 return [value === 100 ? 'online' : 'offline', 'Status']
+              }
+              if (name === 'Signal') {
+                return [value == null ? 'n/a' : `${value}`, 'Signal']
               }
               return [value == null ? 'n/a' : `${value}%`, 'Battery']
             }}
@@ -117,6 +164,15 @@ export function DeviceHealthChart({ deviceId, deviceName }: DeviceHealthChartPro
             name="Online"
             dataKey="onlineValue"
             stroke="#16a34a"
+            connectNulls
+            dot={false}
+          />
+          <Line
+            type="monotone"
+            name="Signal"
+            dataKey="signal"
+            stroke="#d97706"
+            connectNulls
             dot={false}
           />
         </LineChart>

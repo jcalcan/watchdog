@@ -39,7 +39,7 @@ public sealed class EfDashboardQueries : IDashboardQueries
 
             views.Add(new DeviceView(
                 d.Id, d.RingDeviceId, d.Name, d.Kind, d.PowerType,
-                d.LastOnlineState, d.LastSeenAt, latestBattery));
+                d.LastOnlineState, d.LastSeenAt, latestBattery, d.RemovedAt));
         }
 
         return views;
