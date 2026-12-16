@@ -52,34 +52,90 @@ public sealed class EfDashboardQueries : IDashboardQueries
         DateTimeOffset? to,
         CancellationToken cancellationToken = default)
     {
+        ValidateRange(from, to);
+
         // Confirm the device belongs to the household before returning any samples.
-        var owned = await _db.Devices
-            .AnyAsync(d => d.Id == deviceId && d.HouseholdId == householdId, cancellationToken);
-        if (!owned)
+        if (!await OwnsDeviceAsync(householdId, deviceId, cancellationToken))
         {
             return null;
         }
 
-        var query = _db.HealthSamples.Where(s => s.DeviceId == deviceId);
-        if (from is not null)
-        {
-            query = query.Where(s => s.SampledAt >= from.Value);
-        }
-        if (to is not null)
-        {
-            query = query.Where(s => s.SampledAt <= to.Value);
-        }
-
-        // Materialize then order by sampled_at client-side: the SQLite test
-        // provider cannot ORDER BY a DateTimeOffset. Per-device sample volume is
-        // small (7-day retention), so this is cheap; Postgres could order in SQL.
-        var rows = await query
-            .Select(s => new HealthSampleView(
-                s.SampledAt, s.OnlineState, s.BatteryPercent, s.Source.ToString()))
-            .ToListAsync(cancellationToken);
-
+        var rows = await LoadSamplesAsync(deviceId, from, to, cancellationToken);
         return rows
             .OrderBy(s => s.SampledAt)
+            .Take(DashboardLimits.MaxPoints)
+            .Select(s => new HealthSampleView(
+                s.SampledAt, s.OnlineState, s.BatteryPercent, s.SignalStrength, s.Source.ToString()))
             .ToList();
     }
+
+    public async Task<DeviceHealthHistory?> GetDeviceHistoryAsync(
+        Guid householdId,
+        Guid deviceId,
+        DateTimeOffset? from,
+        DateTimeOffset? to,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateRange(from, to);
+
+        if (!await OwnsDeviceAsync(householdId, deviceId, cancellationToken))
+        {
+            return null;
+        }
+
+        var ordered = (await LoadSamplesAsync(deviceId, from, to, cancellationToken))
+            .OrderBy(s => s.SampledAt)
+            .Take(DashboardLimits.MaxPoints)
+            .ToList();
+
+        // Battery series excludes null points so the line is not broken by
+        // line-powered / unreported readings.
+        var battery = ordered
+            .Where(s => s.BatteryPercent is not null)
+            .Select(s => new BatteryPoint(s.SampledAt, s.BatteryPercent!.Value))
+            .ToList();
+
+        var online = ordered
+            .Select(s => new OnlinePoint(s.SampledAt, s.OnlineState))
+            .ToList();
+
+        var signal = ordered
+            .Where(s => !string.IsNullOrEmpty(s.SignalStrength))
+            .Select(s => new SignalPoint(s.SampledAt, s.SignalStrength!))
+            .ToList();
+
+        return new DeviceHealthHistory(battery, online, signal);
+    }
+
+    private async Task<bool> OwnsDeviceAsync(Guid householdId, Guid deviceId, CancellationToken ct) =>
+        await _db.Devices.AnyAsync(d => d.Id == deviceId && d.HouseholdId == householdId, ct);
+
+    private async Task<List<SampleRow>> LoadSamplesAsync(
+        Guid deviceId, DateTimeOffset? from, DateTimeOffset? to, CancellationToken ct)
+    {
+        // Materialize then order/compare client-side: the SQLite test provider
+        // cannot ORDER BY or compare DateTimeOffset in SQL. Per-device sample
+        // volume is small (7-day retention), so this is cheap; Postgres would do
+        // it server-side fine.
+        var rows = await _db.HealthSamples
+            .Where(s => s.DeviceId == deviceId)
+            .Select(s => new SampleRow(s.SampledAt, s.OnlineState, s.BatteryPercent, s.SignalStrength, s.Source.ToString()))
+            .ToListAsync(ct);
+
+        return rows
+            .Where(s => (from is null || s.SampledAt >= from.Value)
+                     && (to is null || s.SampledAt <= to.Value))
+            .ToList();
+    }
+
+    private static void ValidateRange(DateTimeOffset? from, DateTimeOffset? to)
+    {
+        if (from is not null && to is not null && from.Value > to.Value)
+        {
+            throw new InvalidTimeRangeException("'from' must not be after 'to'.");
+        }
+    }
+
+    private sealed record SampleRow(
+        DateTimeOffset SampledAt, bool OnlineState, int? BatteryPercent, string? SignalStrength, string Source);
 }

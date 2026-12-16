@@ -42,7 +42,15 @@ public sealed class DevicesController : ControllerBase
         [FromQuery] DateTimeOffset? to,
         CancellationToken cancellationToken)
     {
-        var samples = await _queries.GetDeviceHealthAsync(_current.HouseholdId, id, from, to, cancellationToken);
+        IReadOnlyList<HealthSampleView>? samples;
+        try
+        {
+            samples = await _queries.GetDeviceHealthAsync(_current.HouseholdId, id, from, to, cancellationToken);
+        }
+        catch (InvalidTimeRangeException ex)
+        {
+            return Problem(title: "Invalid time range", detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
+        }
         if (samples is null)
         {
             // Device not found in this household: do not reveal other households' ids.
@@ -54,5 +62,34 @@ public sealed class DevicesController : ControllerBase
             });
         }
         return Ok(samples);
+    }
+
+    /// <summary>Returns a device's battery / online / signal history series for charting.</summary>
+    [HttpGet("{id:guid}/history")]
+    public async Task<IActionResult> History(
+        Guid id,
+        [FromQuery] DateTimeOffset? from,
+        [FromQuery] DateTimeOffset? to,
+        CancellationToken cancellationToken)
+    {
+        DeviceHealthHistory? history;
+        try
+        {
+            history = await _queries.GetDeviceHistoryAsync(_current.HouseholdId, id, from, to, cancellationToken);
+        }
+        catch (InvalidTimeRangeException ex)
+        {
+            return Problem(title: "Invalid time range", detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
+        }
+        if (history is null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "Device not found",
+                Detail = "No such device for this household.",
+                Status = StatusCodes.Status404NotFound,
+            });
+        }
+        return Ok(history);
     }
 }
