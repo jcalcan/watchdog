@@ -242,7 +242,26 @@ public sealed class RingApiClient : IRingApiClient
             // 255 is the 0xFF sentinel on line-powered devices; store null, never 255.
             battery = value == 255 ? null : value;
         }
-        return new RingDeviceHealthDto(online, battery);
+
+        // signal_strength.value is a qualitative string (e.g. "good"); keep as text.
+        string? signal = null;
+        if (attrs.TryGetProperty("signal_strength", out var ss) && ss.ValueKind == JsonValueKind.Object
+            && ss.TryGetProperty("value", out var sv) && sv.ValueKind == JsonValueKind.String)
+        {
+            signal = sv.GetString();
+        }
+
+        // reported_at: a never-reported device returns the 1970 epoch; treat that
+        // as "no real time" (null), not a real sample time.
+        DateTimeOffset? reportedAt = null;
+        if (attrs.TryGetProperty("reported_at", out var ra) && ra.ValueKind == JsonValueKind.String
+            && DateTimeOffset.TryParse(ra.GetString(), out var parsed)
+            && parsed.ToUnixTimeMilliseconds() > 0)
+        {
+            reportedAt = parsed;
+        }
+
+        return new RingDeviceHealthDto(online, battery, signal, reportedAt);
     }
 
     private HttpRequestMessage Authorized(HttpMethod method, string url, string accessToken)

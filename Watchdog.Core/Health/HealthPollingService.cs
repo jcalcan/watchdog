@@ -67,6 +67,14 @@ public sealed class HealthPollingService
             foreach (var device in devices)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+
+                // Skip devices removed from the Ring account (removed_at set): no
+                // point polling a device that is gone.
+                if (device.RemovedAt is not null)
+                {
+                    continue;
+                }
+
                 try
                 {
                     var health = await _ring.GetDeviceHealthAsync(accessToken, device.RingDeviceId, cancellationToken);
@@ -76,7 +84,9 @@ public sealed class HealthPollingService
                         DeviceId = device.Id,
                         SampledAt = _clock.UtcNow,
                         OnlineState = health.OnlineState,
-                        BatteryPercent = health.BatteryPercent,
+                        BatteryPercent = health.BatteryPercent,     // 255/absent already normalized to null
+                        SignalStrength = health.SignalStrength,     // text until OH#25
+                        EventTimeUtc = health.ReportedAt,           // null for never-reported epoch
                         Source = HealthSampleSource.Poll,
                     });
                     written++;

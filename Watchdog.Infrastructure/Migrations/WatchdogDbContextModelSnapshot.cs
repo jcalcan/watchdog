@@ -136,6 +136,10 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("device_id");
 
+                    b.Property<DateTimeOffset?>("EventTimeUtc")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("event_time_utc");
+
                     b.Property<bool>("OnlineState")
                         .HasColumnType("boolean")
                         .HasColumnName("online_state");
@@ -143,6 +147,10 @@ namespace Watchdog.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("SampledAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("sampled_at");
+
+                    b.Property<string>("SignalStrength")
+                        .HasColumnType("text")
+                        .HasColumnName("signal_strength");
 
                     b.Property<string>("Source")
                         .IsRequired()

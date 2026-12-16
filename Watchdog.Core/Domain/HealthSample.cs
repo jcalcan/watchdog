@@ -19,6 +19,16 @@ public class HealthSample
     /// <summary>Battery percentage 0-100, or null for line-powered/unknown.</summary>
     public int? BatteryPercent { get; set; }
 
+    /// <summary>
+    /// Signal strength as Ring reports it, kept as free TEXT (e.g. "good") until
+    /// office hours confirms the value vocabulary (OH#25). Null when absent.
+    /// </summary>
+    public string? SignalStrength { get; set; }
+    /// <summary>
+    /// The device's own reported time when present and real. A never-reported
+    /// epoch (1970-01-01) is treated as "no real time" and stored as null.
+    /// </summary>
+    public DateTimeOffset? EventTimeUtc { get; set; }
     public HealthSampleSource Source { get; set; }
 
     // Navigation

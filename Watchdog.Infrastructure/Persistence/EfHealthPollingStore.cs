@@ -14,18 +14,21 @@ public sealed class EfHealthPollingStore : IHealthPollingStore
     public async Task<IReadOnlyList<RingAccountLink>> GetLiveLinksAsync(
         CancellationToken cancellationToken = default)
     {
-        // Live = linked, not unlinked, not needs_relink. Polling stops for the
-        // rest so we never poll a household that cannot be served.
+        // Live = CLAIMED, linked, not unlinked, not needs_relink. Polling stops
+        // for the rest so we never poll a household that cannot be served.
         return await _db.RingAccountLinks
-            .Where(l => l.UnlinkedAt == null && !l.NeedsRelink)
+            .Where(l => l.ClaimStatus == ClaimStatus.Claimed
+                        && l.UnlinkedAt == null
+                        && !l.NeedsRelink)
             .ToListAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<Device>> GetDevicesAsync(
         Guid householdId, CancellationToken cancellationToken = default)
     {
+        // Exclude devices removed from the Ring account (removed_at set).
         return await _db.Devices
-            .Where(d => d.HouseholdId == householdId)
+            .Where(d => d.HouseholdId == householdId && d.RemovedAt == null)
             .ToListAsync(cancellationToken);
     }
 

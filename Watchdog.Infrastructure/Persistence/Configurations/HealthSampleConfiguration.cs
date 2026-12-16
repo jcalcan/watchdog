@@ -20,6 +20,8 @@ internal sealed class HealthSampleConfiguration : IEntityTypeConfiguration<Healt
         builder.Property(s => s.SampledAt).HasColumnName("sampled_at").AsUtcTimestamp(_isNpgsql);
         builder.Property(s => s.OnlineState).HasColumnName("online_state");
         builder.Property(s => s.BatteryPercent).HasColumnName("battery_percent");
+        builder.Property(s => s.SignalStrength).HasColumnName("signal_strength");
+        builder.Property(s => s.EventTimeUtc).HasColumnName("event_time_utc").AsUtcTimestamp(_isNpgsql);
         builder.Property(s => s.Source).HasColumnName("source").HasConversion<string>();
 
         builder.HasOne(s => s.Device)

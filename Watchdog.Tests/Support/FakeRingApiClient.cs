@@ -75,7 +75,13 @@ public sealed class FakeRingApiClient : IRingApiClient
         return Task.FromResult<IReadOnlyList<RingDeviceDto>>(Devices.ToArray());
     }
 
+    /// <summary>Per-device health override keyed by ring device id; falls back to a default.</summary>
+    public Dictionary<string, RingDeviceHealthDto> HealthByDevice { get; } = new();
+
+    /// <summary>Default health returned when a device has no explicit override.</summary>
+    public RingDeviceHealthDto DefaultHealth { get; set; } = new(true, 90, "good", null);
+
     public Task<RingDeviceHealthDto> GetDeviceHealthAsync(
         string accessToken, string ringDeviceId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new RingDeviceHealthDto(true, 90));
+        Task.FromResult(HealthByDevice.TryGetValue(ringDeviceId, out var h) ? h : DefaultHealth);
 }

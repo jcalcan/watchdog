@@ -37,10 +37,10 @@ public sealed class HealthPollingHostedService : BackgroundService
         }
 
         _logger.LogInformation(
-            "Health polling started; interval {Hours}h", _options.IntervalHours);
+            "Health polling started; interval {Hours}h (+ up to {Jitter:P0} jitter)",
+            _options.IntervalHours, _options.JitterFraction);
 
-        using var timer = new PeriodicTimer(_options.Interval);
-        do
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
@@ -55,8 +55,19 @@ public sealed class HealthPollingHostedService : BackgroundService
                 // Never let a single bad cycle kill the service.
                 _logger.LogError(ex, "Health poll cycle failed; will retry next interval.");
             }
+
+            // Interval + random jitter so many instances don't poll Ring in lockstep.
+            var jitterMax = _options.Interval.TotalMilliseconds * Math.Clamp(_options.JitterFraction, 0, 1);
+            var delay = _options.Interval + TimeSpan.FromMilliseconds(Random.Shared.NextDouble() * jitterMax);
+            try
+            {
+                await Task.Delay(delay, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
     private async Task PollOnceAsync(CancellationToken cancellationToken)

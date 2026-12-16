@@ -35,4 +35,6 @@ public sealed record RingDeviceDto(
 /// </summary>
 public sealed record RingDeviceHealthDto(
     bool OnlineState,
-    int? BatteryPercent);
+    int? BatteryPercent,
+    string? SignalStrength = null,
+    DateTimeOffset? ReportedAt = null);
