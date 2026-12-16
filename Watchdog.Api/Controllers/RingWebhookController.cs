@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Watchdog.Core.Webhooks;
 
 namespace Watchdog.Api.Controllers;
@@ -15,6 +16,7 @@ namespace Watchdog.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("webhooks/ring")]
+[EnableRateLimiting("webhook")]
 public sealed class RingWebhookController : ControllerBase
 {
     private readonly WebhookSignatureVerifier _verifier;

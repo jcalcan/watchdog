@@ -12,6 +12,40 @@ builder.Services.AddProblemDetails();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
+// Rate limiting (S2). Two named policies, both keyed by client IP:
+//   - "auth":    strict, protects sign-in / magic-link / linking from abuse.
+//   - "webhook": generous. On exceed it returns 429, which Ring treats as a
+//                retryable failure, so legitimate Ring retries are NOT broken;
+//                it only caps a flood. Rejected requests get 429 (not 503).
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.AddPolicy("auth", httpContext =>
+        System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ClientIp(httpContext),
+            factory: _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("webhook", httpContext =>
+        System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ClientIp(httpContext),
+            factory: _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+            {
+                // Generous: Ring can burst webhooks + retries. Cap only a flood.
+                PermitLimit = 300,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+
+    static string ClientIp(HttpContext ctx) =>
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+});
+
 // Configuration/env helper: prefer an explicit config key, fall back to env var.
 string? Config(string key) =>
     builder.Configuration[key] ?? Environment.GetEnvironmentVariable(key);
@@ -107,6 +141,7 @@ if (app.Environment.IsDevelopment())
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseHttpsRedirection();
+app.UseRateLimiter();
 
 // Resolve the session cookie into CurrentSession before controllers run.
 // Only active when persistence (and thus identity) is wired.

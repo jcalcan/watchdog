@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Watchdog.Api.Auth;
 using Watchdog.Core.Linking;
@@ -21,6 +22,7 @@ namespace Watchdog.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("auth/ring")]
+[EnableRateLimiting("auth")]
 public sealed class RingAuthController : ControllerBase
 {
     private readonly AccountLinkingService _linking;

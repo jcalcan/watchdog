@@ -93,7 +93,7 @@ public sealed class RingApiClient : IRingApiClient
         using var response = await SendWithRetryAsync(
             () => new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(form) },
             cancellationToken);
-        await EnsureSuccessAsync(response, "token");
+        EnsureSuccess(response, "token");
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         var root = doc.RootElement;
@@ -113,7 +113,7 @@ public sealed class RingApiClient : IRingApiClient
         var url = Combine(_options.BaseUrl!, "/v1/users/me");
         using var response = await SendWithRetryAsync(
             () => Authorized(HttpMethod.Get, url, accessToken), cancellationToken);
-        await EnsureSuccessAsync(response, "users/me");
+        EnsureSuccess(response, "users/me");
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         var root = doc.RootElement;
@@ -140,7 +140,7 @@ public sealed class RingApiClient : IRingApiClient
             req.Content = JsonContent.Create(new { account_identifier = accountIdentifier, nonce });
             return req;
         }, cancellationToken);
-        await EnsureSuccessAsync(response, "app-integrations POST");
+        EnsureSuccess(response, "app-integrations POST");
     }
 
     // Ring cite: app_integrations.md — PATCH {api}/v1/accounts/me/app-integrations,
@@ -155,7 +155,7 @@ public sealed class RingApiClient : IRingApiClient
             req.Content = JsonContent.Create(new { account_identifier = accountIdentifier, status = "completed" });
             return req;
         }, cancellationToken);
-        await EnsureSuccessAsync(response, "app-integrations PATCH");
+        EnsureSuccess(response, "app-integrations PATCH");
     }
 
     // Ring cite: device_discovery.md, capabilities.md — GET {api}/v1/devices?include=
@@ -167,7 +167,7 @@ public sealed class RingApiClient : IRingApiClient
         var url = Combine(_options.BaseUrl!, "/v1/devices?include=status,capabilities");
         using var response = await SendWithRetryAsync(
             () => Authorized(HttpMethod.Get, url, accessToken), cancellationToken);
-        await EnsureSuccessAsync(response, "devices");
+        EnsureSuccess(response, "devices");
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         var root = doc.RootElement;
@@ -228,7 +228,7 @@ public sealed class RingApiClient : IRingApiClient
         var url = Combine(_options.BaseUrl!, $"/v1/devices/{Uri.EscapeDataString(ringDeviceId)}/status");
         using var response = await SendWithRetryAsync(
             () => Authorized(HttpMethod.Get, url, accessToken), cancellationToken);
-        await EnsureSuccessAsync(response, "device status");
+        EnsureSuccess(response, "device status");
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         var attrs = doc.RootElement.GetProperty("data").GetProperty("attributes");
@@ -300,7 +300,7 @@ public sealed class RingApiClient : IRingApiClient
         }
     }
 
-    private static async Task EnsureSuccessAsync(HttpResponseMessage response, string what)
+    private static void EnsureSuccess(HttpResponseMessage response, string what)
     {
         if (response.IsSuccessStatusCode)
         {

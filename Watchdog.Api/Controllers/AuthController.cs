@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Watchdog.Api.Auth;
 using Watchdog.Core.Accounts;
 
@@ -14,6 +15,7 @@ namespace Watchdog.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("auth")]
+[EnableRateLimiting("auth")]
 public sealed class AuthController : ControllerBase
 {
     private readonly IdentityService _identity;

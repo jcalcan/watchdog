@@ -40,7 +40,7 @@ public sealed class EfAccountLinkStore : IAccountLinkStore
         {
             await _db.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateConcurrencyException ex)
+        catch (DbUpdateConcurrencyException)
         {
             // The optimistic-concurrency token (token_version) lost the race.
             throw new ConcurrencyConflictException(
