@@ -17,8 +17,11 @@ public sealed class FakeRingApiClient : IRingApiClient
     /// <summary>When true, RefreshTokenAsync throws to simulate a refresh failure.</summary>
     public bool FailRefresh { get; set; }
 
-    /// <summary>Devices returned by discovery; stable across calls for idempotency tests.</summary>
-    public List<RingDeviceDto> Devices { get; } = new()
+    /// <summary>When true, DiscoverDevicesAsync throws to simulate a failed discovery.</summary>
+    public bool FailDiscovery { get; set; }
+
+    /// <summary>Devices returned by discovery; mutable so tests can model rename/removal/return.</summary>
+    public List<RingDeviceDto> Devices { get; set; } = new()
     {
         new("fake-device-1", "Front Door", "doorbell", PowerType.Battery),
         new("fake-device-2", "Backyard", "camera", PowerType.LinePowered),
@@ -63,8 +66,14 @@ public sealed class FakeRingApiClient : IRingApiClient
     }
 
     public Task<IReadOnlyList<RingDeviceDto>> DiscoverDevicesAsync(
-        string accessToken, CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<RingDeviceDto>>(Devices.ToArray());
+        string accessToken, CancellationToken cancellationToken = default)
+    {
+        if (FailDiscovery)
+        {
+            throw new Watchdog.Core.Ring.RingApiException("Simulated discovery failure.", 500);
+        }
+        return Task.FromResult<IReadOnlyList<RingDeviceDto>>(Devices.ToArray());
+    }
 
     public Task<RingDeviceHealthDto> GetDeviceHealthAsync(
         string accessToken, string ringDeviceId, CancellationToken cancellationToken = default) =>

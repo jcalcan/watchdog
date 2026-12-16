@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.Extensions.Logging.Abstractions;
 using Watchdog.Core.Domain;
+using Watchdog.Core.Ring;
 using Watchdog.Infrastructure.Ring;
 using Watchdog.Tests.Support;
 
@@ -153,6 +154,90 @@ public class RingApiClientContractTests
         Assert.Equal(PowerType.Battery, devices.Single(d => d.RingDeviceId == "dev-1").PowerType);
         Assert.Equal(PowerType.LinePowered, devices.Single(d => d.RingDeviceId == "dev-2").PowerType);
         Assert.All(devices, d => Assert.Null(d.Kind)); // no documented kind field (OH#19)
+    }
+
+    [Fact]
+    public async Task D1_discovery_maps_camera_doorbell_contact_and_missing_battery()
+    {
+        // doorbell (battery), camera (line-powered), contact sensor (battery),
+        // and a device whose capabilities are missing entirely (power Unknown).
+        const string body = """
+        {
+          "data": [
+            {"id":"doorbell-1","attributes":{"name":"Front Doorbell"},
+             "relationships":{"capabilities":{"data":{"type":"device-capabilities","id":"cap-db"}}}},
+            {"id":"camera-1","attributes":{"name":"Driveway Cam"},
+             "relationships":{"capabilities":{"data":{"type":"device-capabilities","id":"cap-cam"}}}},
+            {"id":"contact-1","attributes":{"name":"Back Door Sensor"},
+             "relationships":{"capabilities":{"data":{"type":"device-capabilities","id":"cap-contact"}}}},
+            {"id":"nocaps-1","attributes":{"name":"Mystery Device"},
+             "relationships":{}}
+          ],
+          "included": [
+            {"type":"device-capabilities","id":"cap-db","attributes":{"battery_status":{"supported":true},"button_press":{"supported":true}}},
+            {"type":"device-capabilities","id":"cap-cam","attributes":{"battery_status":null,"video":{"codecs":["HEVC"]}}},
+            {"type":"device-capabilities","id":"cap-contact","attributes":{"battery_status":{"supported":true},"contact_detection":{"supported":true}}}
+          ]
+        }
+        """;
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK, body, null));
+        var client = Build(handler);
+
+        var devices = await client.DiscoverDevicesAsync("at-123");
+
+        Assert.Equal(4, devices.Count);
+        Assert.Equal(PowerType.Battery, devices.Single(d => d.RingDeviceId == "doorbell-1").PowerType);
+        Assert.Equal(PowerType.LinePowered, devices.Single(d => d.RingDeviceId == "camera-1").PowerType);
+        Assert.Equal(PowerType.Battery, devices.Single(d => d.RingDeviceId == "contact-1").PowerType);
+        // No capabilities relationship at all -> power type cannot be derived -> Unknown.
+        Assert.Equal(PowerType.Unknown, devices.Single(d => d.RingDeviceId == "nocaps-1").PowerType);
+    }
+
+    [Fact]
+    public async Task D1_discovery_ignores_unknown_fields_and_duplicate_included()
+    {
+        // Unknown top-level and attribute fields must be ignored; a duplicate
+        // included capability id must not break mapping.
+        const string body = """
+        {
+          "meta": {"time":"2026-12-16T00:00:00Z"},
+          "links": {"self":"/v1/devices"},
+          "data": [
+            {"id":"dev-x","type":"devices","attributes":{"name":"X","future_field":"ignored"},
+             "relationships":{"capabilities":{"data":{"type":"device-capabilities","id":"cap-x"}}},
+             "unknown_rel":{"data":null}}
+          ],
+          "included": [
+            {"type":"device-capabilities","id":"cap-x","attributes":{"battery_status":{"supported":true}}},
+            {"type":"device-capabilities","id":"cap-x","attributes":{"battery_status":{"supported":true}}},
+            {"type":"some-future-type","id":"z-1","attributes":{"whatever":true}}
+          ]
+        }
+        """;
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK, body, null));
+        var client = Build(handler);
+
+        var devices = await client.DiscoverDevicesAsync("at-123");
+        var dev = Assert.Single(devices);
+        Assert.Equal("dev-x", dev.RingDeviceId);
+        Assert.Equal("X", dev.Name);
+        Assert.Equal(PowerType.Battery, dev.PowerType);
+    }
+
+    [Fact]
+    public async Task D1_discovery_empty_data_yields_no_devices()
+    {
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK, """{"data":[]}""", null));
+        var client = Build(handler);
+        Assert.Empty(await client.DiscoverDevicesAsync("at-123"));
+    }
+
+    [Fact]
+    public async Task D1_discovery_401_surfaces_as_unauthorized()
+    {
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.Unauthorized, """{"errors":[{"status":"401"}]}""", null));
+        var client = Build(handler);
+        await Assert.ThrowsAsync<RingUnauthorizedException>(() => client.DiscoverDevicesAsync("at-expired"));
     }
 
     [Fact]

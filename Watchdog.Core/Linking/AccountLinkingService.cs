@@ -231,6 +231,61 @@ public sealed class AccountLinkingService
         }
     }
 
+    /// <summary>
+    /// Reactive refresh (on a Ring 401): refreshes the token regardless of expiry,
+    /// using the same serialized/optimistic-concurrency path as the proactive
+    /// refresh. Returns the resulting access token. Refresh failure marks
+    /// needs_relink and throws.
+    /// </summary>
+    public async Task<string> ForceRefreshAccessTokenAsync(Guid linkId, CancellationToken cancellationToken = default)
+    {
+        var link = await _store.FindLinkByIdAsync(linkId, cancellationToken)
+            ?? throw new InvalidOperationException($"No account link {linkId}.");
+        if (link.NeedsRelink || link.UnlinkedAt is not null)
+        {
+            throw new NeedsRelinkException(link.Id);
+        }
+
+        string refreshToken;
+        try
+        {
+            refreshToken = _protector.Unprotect(link.EncryptedRefreshToken);
+        }
+        catch (Exception ex)
+        {
+            await MarkNeedsRelinkAsync(link, cancellationToken);
+            throw new NeedsRelinkException(link.Id, ex);
+        }
+
+        RingTokenResult tokens;
+        try
+        {
+            tokens = await _ring.RefreshTokenAsync(refreshToken, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not NeedsRelinkException)
+        {
+            await MarkNeedsRelinkAsync(link, cancellationToken);
+            throw new NeedsRelinkException(link.Id, ex);
+        }
+
+        ApplyTokens(link, tokens);
+        link.TokenVersion += 1;
+        try
+        {
+            await _store.SaveChangesAsync(cancellationToken);
+            return tokens.AccessToken;
+        }
+        catch (ConcurrencyConflictException)
+        {
+            var fresh = await _store.FindLinkByIdAsync(linkId, cancellationToken);
+            if (fresh is not null && !fresh.NeedsRelink && fresh.UnlinkedAt is null)
+            {
+                return _protector.Unprotect(fresh.EncryptedAccessToken);
+            }
+            throw new NeedsRelinkException(linkId);
+        }
+    }
+
     /// <summary>Unlinks the household: clears tokens and sets unlinked_at so polling stops.</summary>
     public async Task UnlinkAsync(Guid linkId, CancellationToken cancellationToken = default)
     {

@@ -289,17 +289,14 @@ public sealed class RingApiClient : IRingApiClient
         }
         // Map without leaking tokens/secrets: include status + endpoint label only.
         var status = (int)response.StatusCode;
+        if (status == 401)
+        {
+            throw new RingUnauthorizedException($"Ring {what} call returned 401.");
+        }
         throw new RingApiException($"Ring {what} call failed with HTTP {status}.", status);
     }
 
     private static string Combine(string baseUrl, string path) => $"{baseUrl.TrimEnd('/')}{path}";
-}
-
-/// <summary>Error from a Ring API call. Carries the HTTP status, never tokens/secrets.</summary>
-public sealed class RingApiException : Exception
-{
-    public int? StatusCode { get; }
-    public RingApiException(string message, int? statusCode = null) : base(message) => StatusCode = statusCode;
 }
 
 /// <summary>
