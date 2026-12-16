@@ -27,11 +27,8 @@ public class DeviceDiscoveryServiceTests
         var ring = new MockRingApiClient(clock);
         var (linking, discovery) = BuildServices(db, clock, ring);
 
-        // Link an account so discovery can resolve a valid access token. The
-        // one-way token exchange stores an (encrypted) token for the household.
-        db.Households.Add(new Household { Id = HouseholdId, CreatedAt = clock.UtcNow });
-        db.SaveChanges();
-        await linking.HandleTokenExchangeAsync(HouseholdId, "auth-code");
+        // Link and claim an account so discovery is eligible.
+        await LinkAsync(db, linking, clock);
 
         var first = await discovery.DiscoverAsync(HouseholdId);
         clock.Advance(TimeSpan.FromMinutes(1));
@@ -50,6 +47,141 @@ public class DeviceDiscoveryServiceTests
             .Distinct()
             .Count();
         Assert.Equal(devices.Count, distinct);
+    }
+
+    [Fact]
+    public async Task Rename_updates_name_in_place()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        ring.Devices = new() { new("dev-1", "Old Name", "doorbell", PowerType.Battery) };
+        var (linking, discovery) = BuildServices(db, clock, ring);
+        await LinkAsync(db, linking, clock);
+
+        await discovery.DiscoverAsync(HouseholdId);
+        ring.Devices = new() { new("dev-1", "New Name", "doorbell", PowerType.Battery) };
+        await discovery.DiscoverAsync(HouseholdId);
+
+        await using var reread = NewContext(connection);
+        var device = reread.Devices.Single(d => d.RingDeviceId == "dev-1");
+        Assert.Equal("New Name", device.Name);
+        Assert.Null(device.RemovedAt);
+    }
+
+    [Fact]
+    public async Task Absent_device_is_marked_removed_not_deleted_then_returns()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        ring.Devices = new()
+        {
+            new("dev-1", "Front Door", "doorbell", PowerType.Battery),
+            new("dev-2", "Backyard", "camera", PowerType.LinePowered),
+        };
+        var (linking, discovery) = BuildServices(db, clock, ring);
+        await LinkAsync(db, linking, clock);
+
+        await discovery.DiscoverAsync(HouseholdId); // both present
+
+        // dev-2 disappears from a SUCCESSFUL discovery -> marked removed, not deleted.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        ring.Devices = new() { new("dev-1", "Front Door", "doorbell", PowerType.Battery) };
+        await discovery.DiscoverAsync(HouseholdId);
+
+        await using (var r1 = NewContext(connection))
+        {
+            var dev2 = r1.Devices.Single(d => d.RingDeviceId == "dev-2");
+            Assert.NotNull(dev2.RemovedAt);                 // marked removed
+            Assert.Equal(2, r1.Devices.Count());            // NOT deleted (history kept)
+        }
+
+        // dev-2 returns -> removed_at cleared.
+        clock.Advance(TimeSpan.FromMinutes(1));
+        ring.Devices = new()
+        {
+            new("dev-1", "Front Door", "doorbell", PowerType.Battery),
+            new("dev-2", "Backyard", "camera", PowerType.LinePowered),
+        };
+        await discovery.DiscoverAsync(HouseholdId);
+
+        await using var r2 = NewContext(connection);
+        Assert.Null(r2.Devices.Single(d => d.RingDeviceId == "dev-2").RemovedAt);
+    }
+
+    [Fact]
+    public async Task Failed_discovery_does_not_mark_devices_removed()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        ring.Devices = new() { new("dev-1", "Front Door", "doorbell", PowerType.Battery) };
+        var (linking, discovery) = BuildServices(db, clock, ring);
+        await LinkAsync(db, linking, clock);
+
+        await discovery.DiscoverAsync(HouseholdId); // dev-1 stored
+
+        // Next discovery FAILS (e.g. Ring 500). It must throw and mark nothing removed.
+        ring.FailDiscovery = true;
+        await Assert.ThrowsAnyAsync<Exception>(() => discovery.DiscoverAsync(HouseholdId));
+
+        await using var reread = NewContext(connection);
+        Assert.Null(reread.Devices.Single(d => d.RingDeviceId == "dev-1").RemovedAt);
+    }
+
+    [Fact]
+    public async Task Unclaimed_link_cannot_discover()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        var (linking, discovery) = BuildServices(db, clock, ring);
+
+        // Token exchange stores an UNCLAIMED link; it must not be able to discover.
+        db.Households.Add(new Household { Id = HouseholdId, CreatedAt = clock.UtcNow });
+        db.SaveChanges();
+        await linking.HandleTokenExchangeAsync(HouseholdId, "auth-code");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => discovery.DiscoverAsync(HouseholdId));
+        Assert.Contains("claimed", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task Needs_relink_link_cannot_discover()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        var (linking, discovery) = BuildServices(db, clock, ring);
+        await LinkAsync(db, linking, clock);
+
+        var link = db.RingAccountLinks.Single();
+        link.NeedsRelink = true;
+        db.SaveChanges();
+
+        await Assert.ThrowsAsync<Watchdog.Core.Linking.NeedsRelinkException>(
+            () => discovery.DiscoverAsync(HouseholdId));
+    }
+
+    /// <summary>Links and claims the household so discovery is eligible.</summary>
+    private static async Task LinkAsync(WatchdogDbContext db, AccountLinkingService linking, FakeClock clock)
+    {
+        if (!db.Households.Any(h => h.Id == HouseholdId))
+        {
+            db.Households.Add(new Household { Id = HouseholdId, CreatedAt = clock.UtcNow });
+            db.SaveChanges();
+        }
+        await linking.HandleTokenExchangeAsync(HouseholdId, "auth-code");
+        var link = db.RingAccountLinks.Single();
+        link.ClaimStatus = ClaimStatus.Claimed; // mark claimed so discovery is eligible
+        db.SaveChanges();
     }
 
     private static (AccountLinkingService Linking, DeviceDiscoveryService Discovery) BuildServices(

@@ -28,6 +28,12 @@ public class Device
 
     /// <summary>Current online state as last observed (true = online).</summary>
     public bool? LastOnlineState { get; set; }
+    /// <summary>
+    /// Set when a successful full discovery no longer lists this device (removed
+    /// from the Ring account). Not deleted, so health history is kept; cleared if
+    /// the device returns. Removed devices are skipped by polling.
+    /// </summary>
+    public DateTimeOffset? RemovedAt { get; set; }
 
     // Navigation
     public Household? Household { get; set; }

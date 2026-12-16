@@ -23,6 +23,7 @@ internal sealed class DeviceConfiguration : IEntityTypeConfiguration<Device>
         builder.Property(d => d.PowerType).HasColumnName("power_type").HasConversion<string>();
         builder.Property(d => d.LastSeenAt).HasColumnName("last_seen_at").AsUtcTimestamp(_isNpgsql);
         builder.Property(d => d.LastOnlineState).HasColumnName("last_online_state");
+        builder.Property(d => d.RemovedAt).HasColumnName("removed_at").AsUtcTimestamp(_isNpgsql);
 
         builder.HasOne(d => d.Household)
             .WithMany(h => h.Devices)

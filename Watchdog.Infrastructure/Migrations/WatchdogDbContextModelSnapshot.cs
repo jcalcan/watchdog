@@ -103,6 +103,10 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("text")
                         .HasColumnName("power_type");
 
+                    b.Property<DateTimeOffset?>("RemovedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("removed_at");
+
                     b.Property<string>("RingDeviceId")
                         .IsRequired()
                         .HasColumnType("text")
