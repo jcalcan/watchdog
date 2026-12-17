@@ -28,10 +28,12 @@ here creates Ring credentials or makes live Ring calls.
    - `RING_API_BASE_URL`, `RING_AUTH_BASE_URL` — the Ring API / OAuth bases.
    - `APP_BASE_URL` — the public `https://watchdog-staging-….onrender.com` URL
      (set after the service gets its URL; redeploy to apply).
-   - `EMAIL_PROVIDER`, `EMAIL_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_FROM_NAME` —
-     the transactional email provider (none chosen yet; a real `IEmailSender`
-     that reads these is added in a later task). **Production refuses to start
-     without a real email sender configured.**
+   - Email (Amazon SES): `EMAIL_PROVIDER=ses`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
+     `AWS_SECRET_ACCESS_KEY`, `EMAIL_FROM_ADDRESS` (a **verified** SES identity),
+     `EMAIL_FROM_NAME`. **Production refuses to start if `EMAIL_PROVIDER` is set
+     but required SES config is missing**, and refuses to start with no provider
+     at all. Do NOT create the AWS account/keys as part of this task. See the IAM
+     policy shape below.
 5. **First boot runs migrations.** `WATCHDOG_APPLY_MIGRATIONS=true` is set in the
    blueprint, so the first start applies EF migrations (logged; the process exits
    non-zero if they fail). After the first successful boot, **set it to `false`**
@@ -43,18 +45,47 @@ here creates Ring credentials or makes live Ring calls.
 
 ## Required env var names (values set in the dashboard, never in git)
 
-| Name | Purpose | Secret |
-|---|---|---|
-| `ASPNETCORE_ENVIRONMENT` | `Production` | no (in blueprint) |
-| `DATABASE_URL` | Postgres connection (wired from the DB) | managed |
-| `WATCHDOG_APPLY_MIGRATIONS` | `true` first boot, then `false` | no |
-| `Ring__UseLive` | `true` (mock refused in Production) | no (in blueprint) |
-| `TOKEN_ENCRYPTION_KEY` | at-rest token encryption key | **yes** |
-| `RING_CLIENT_ID` / `RING_CLIENT_SECRET` | Ring OAuth client creds | **yes** |
-| `RING_HMAC_SIGNATURE_KEY` | webhook + nonce HMAC key | **yes** |
-| `RING_API_BASE_URL` / `RING_AUTH_BASE_URL` | Ring API / OAuth bases | yes |
-| `APP_BASE_URL` | public HTTPS URL of this service | yes |
-| `EMAIL_PROVIDER` / `EMAIL_API_KEY` / `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | email provider | **yes** |
+| Name                                          | Purpose                                 | Secret            |
+| --------------------------------------------- | --------------------------------------- | ----------------- |
+| `ASPNETCORE_ENVIRONMENT`                      | `Production`                            | no (in blueprint) |
+| `DATABASE_URL`                                | Postgres connection (wired from the DB) | managed           |
+| `WATCHDOG_APPLY_MIGRATIONS`                   | `true` first boot, then `false`         | no                |
+| `Ring__UseLive`                               | `true` (mock refused in Production)     | no (in blueprint) |
+| `TOKEN_ENCRYPTION_KEY`                        | at-rest token encryption key            | **yes**           |
+| `RING_CLIENT_ID` / `RING_CLIENT_SECRET`       | Ring OAuth client creds                 | **yes**           |
+| `RING_HMAC_SIGNATURE_KEY`                     | webhook + nonce HMAC key                | **yes**           |
+| `RING_API_BASE_URL` / `RING_AUTH_BASE_URL`    | Ring API / OAuth bases                  | yes               |
+| `APP_BASE_URL`                                | public HTTPS URL of this service        | yes               |
+| `EMAIL_PROVIDER`                              | `ses`                                   | no                |
+| `AWS_REGION`                                  | SES region (read by the AWS SDK)        | no                |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | least-privilege SES IAM user            | **yes**           |
+| `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME`      | verified SES From identity + name       | yes               |
+
+### Least-privilege SES IAM policy (shape — no account/keys created here)
+
+Attach a policy like this to a dedicated IAM user whose keys become
+`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`. It allows SESv2 `SendEmail`
+only, restricted to the one verified identity the app sends from.
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WatchdogSesSendFromVerifiedIdentityOnly",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": "arn:aws:ses:<region>:<account-id>:identity/<EMAIL_FROM_ADDRESS>"
+    }
+  ]
+}
+```
+
+Notes: `ses:SendEmail` is the SESv2 send action; scoping `Resource` to the
+`identity/<from-address>` ARN limits the key to sending from that verified
+address only. Do not broaden to `ses:SendRawEmail` or `*`. The From address
+must be a verified SES identity (or verified domain), and the account must be
+out of the SES sandbox to email arbitrary recipients.
 
 ## Expected monthly cost (staging, approximate — confirm current Render pricing)
 
@@ -98,15 +129,17 @@ here creates Ring credentials or makes live Ring calls.
 
 ## Secret rotation
 
-- **Token encryption key** (`TOKEN_ENCRYPTION_KEY`): the protector supports key
-  versioning. To rotate, add the new key as the active key while keeping the old
-  one for decryption (see `AesTokenProtector.FromConfiguredKeys`); a future task
-  wires multiple keys from config. Until then, rotating the single key would
-  invalidate stored ciphertext, so rotate only with a re-link or a migration plan.
+- **Token encryption key** (`TOKEN_ENCRYPTION_KEY`): versioned rotation is wired.
+  To rotate: set the new key as `TOKEN_ENCRYPTION_KEY`, bump
+  `TOKEN_ENCRYPTION_KEY_ACTIVE_ID` to the new id, and keep the previous key as
+  `TOKEN_ENCRYPTION_KEY_<old-id>` so existing ciphertext still decrypts. New
+  tokens use the active key; old tokens re-encrypt to the active key on their
+  next refresh. Remove the old key only after all tokens have rotated.
 - **Ring client secret / HMAC key**: rotate in the Ring Developer Portal, then
   update `RING_CLIENT_SECRET` / `RING_HMAC_SIGNATURE_KEY` in the dashboard and
   redeploy. Old webhooks/links may need re-verification after an HMAC rotation.
-- **Email API key**: rotate at the provider, update `EMAIL_API_KEY`, redeploy.
+- **SES IAM keys**: rotate the IAM access key in AWS, update `AWS_ACCESS_KEY_ID` /
+  `AWS_SECRET_ACCESS_KEY` in the dashboard, redeploy; delete the old key after.
 - After any rotation, confirm `/health/ready` is 200 and a sign-in magic link
   still sends.
 

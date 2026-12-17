@@ -9,6 +9,7 @@ using Watchdog.Core.Linking;
 using Watchdog.Core.Ring;
 using Watchdog.Core.Security;
 using Watchdog.Core.Webhooks;
+using Amazon.SimpleEmailV2;
 using Watchdog.Infrastructure.Accounts;
 using Watchdog.Infrastructure.Health;
 using Watchdog.Infrastructure.Persistence;
@@ -54,6 +55,21 @@ public static class InfrastructureServiceCollectionExtensions
     {
         // Validate up front so startup fails clearly if the key is absent.
         var protector = AesTokenProtector.FromConfiguredKey(tokenEncryptionKey);
+        services.AddSingleton<ITokenProtector>(protector);
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the token protector with versioned keys for rotation. Encryption
+    /// uses <paramref name="activeKeyId"/>; every key in <paramref name="keysById"/>
+    /// is retained for DECRYPTING ciphertext written under its id. Throws (without
+    /// printing any key value) if the map is empty, the active id is absent, or a
+    /// key is malformed.
+    /// </summary>
+    public static IServiceCollection AddTokenProtection(
+        this IServiceCollection services, IReadOnlyDictionary<int, string> keysById, int activeKeyId)
+    {
+        var protector = AesTokenProtector.FromConfiguredKeys(keysById, activeKeyId);
         services.AddSingleton<ITokenProtector>(protector);
         return services;
     }
@@ -135,26 +151,63 @@ public static class InfrastructureServiceCollectionExtensions
     /// <see cref="IEmailSender"/> before calling this; otherwise startup fails
     /// here so a misconfigured deploy never silently drops sign-in emails.
     /// </summary>
-    public static IServiceCollection AddIdentity(this IServiceCollection services, bool isDevelopment)
+    public static IServiceCollection AddIdentity(
+        this IServiceCollection services, bool isDevelopment, EmailProviderConfig? email = null)
     {
         services.AddScoped<IIdentityStore, EfIdentityStore>();
         services.AddScoped<IdentityService>();
 
-        var emailAlreadyRegistered = services.Any(d => d.ServiceType == typeof(IEmailSender));
-        if (!emailAlreadyRegistered)
+        if (services.Any(d => d.ServiceType == typeof(IEmailSender)))
         {
-            if (isDevelopment)
+            // A sender was already registered (e.g. a test fake). Leave it.
+            return services;
+        }
+
+        var provider = email?.Provider?.Trim().ToLowerInvariant();
+
+        if (string.Equals(provider, "ses", StringComparison.Ordinal))
+        {
+            // SES selected: config must be complete or we fail closed (no partial
+            // setup silently dropping sign-in mail). No values are printed.
+            var options = new SesEmailOptions
             {
-                services.AddSingleton<IEmailSender, LogEmailSender>();
-            }
-            else
+                FromAddress = email!.FromAddress,
+                FromName = email.FromName,
+            };
+            options.Validate();
+            if (string.IsNullOrWhiteSpace(email.AwsRegion))
             {
                 throw new InvalidOperationException(
-                    "No IEmailSender is configured. A real email provider must be registered " +
-                    "outside Development so magic-link sign-in emails are actually delivered. " +
-                    "The log-only dev sender is never used in production.");
+                    "AWS_REGION is required when EMAIL_PROVIDER=ses.");
             }
+
+            services.AddSingleton(options);
+            // The SES client resolves region + credentials from the standard AWS
+            // environment (AWS_REGION / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY).
+            services.AddSingleton<IAmazonSimpleEmailServiceV2>(
+                _ => new AmazonSimpleEmailServiceV2Client(
+                    Amazon.RegionEndpoint.GetBySystemName(email.AwsRegion)));
+            services.AddSingleton<IEmailSender, SesEmailSender>();
+            return services;
         }
-        return services;
+
+        if (!string.IsNullOrWhiteSpace(provider))
+        {
+            // A provider name was given but it is not one we implement -> fail closed.
+            throw new InvalidOperationException(
+                $"EMAIL_PROVIDER '{provider}' is not supported. Supported: ses.");
+        }
+
+        // No provider configured.
+        if (isDevelopment)
+        {
+            services.AddSingleton<IEmailSender, LogEmailSender>();
+            return services;
+        }
+
+        throw new InvalidOperationException(
+            "No email provider is configured (EMAIL_PROVIDER). A real provider must be set " +
+            "outside Development so magic-link sign-in emails are delivered. The log-only dev " +
+            "sender is never used in production.");
     }
 }

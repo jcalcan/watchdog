@@ -59,9 +59,40 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
 {
     builder.Services.AddWatchdogInfrastructure(databaseUrl);
 
-    // Token encryption key (TOKEN_ENCRYPTION_KEY). Fail fast at startup if absent;
-    // there is no hardcoded fallback.
-    builder.Services.AddTokenProtection(Config("TOKEN_ENCRYPTION_KEY"));
+    // Token encryption keys, versioned for rotation. The active key encrypts new
+    // tokens; prior keys (TOKEN_ENCRYPTION_KEY_<id>) are retained to DECRYPT
+    // ciphertext written under their id. Fail fast (no value printed) if absent
+    // or malformed.
+    //   TOKEN_ENCRYPTION_KEY           -> the active key
+    //   TOKEN_ENCRYPTION_KEY_ACTIVE_ID -> active key id (default 1)
+    //   TOKEN_ENCRYPTION_KEY_<id>      -> a prior key kept for decrypt (id != active)
+    var activeKeyId = 1;
+    if (int.TryParse(Config("TOKEN_ENCRYPTION_KEY_ACTIVE_ID"), out var parsedActiveId))
+    {
+        activeKeyId = parsedActiveId;
+    }
+    var tokenKeys = new Dictionary<int, string>();
+    var activeKey = Config("TOKEN_ENCRYPTION_KEY");
+    if (string.IsNullOrWhiteSpace(activeKey))
+    {
+        throw new InvalidOperationException(
+            "TOKEN_ENCRYPTION_KEY is not set. A 32-byte Base64 (or 64-hex) key is required.");
+    }
+    tokenKeys[activeKeyId] = activeKey;
+    // Prior keys: scan TOKEN_ENCRYPTION_KEY_<n> for any integer n (skip the
+    // ACTIVE_ID marker and the active id itself).
+    foreach (var kv in builder.Configuration.AsEnumerable())
+    {
+        const string prefix = "TOKEN_ENCRYPTION_KEY_";
+        if (kv.Key.StartsWith(prefix, StringComparison.Ordinal)
+            && int.TryParse(kv.Key[prefix.Length..], out var priorId)
+            && priorId != activeKeyId
+            && !string.IsNullOrWhiteSpace(kv.Value))
+        {
+            tokenKeys[priorId] = kv.Value!;
+        }
+    }
+    builder.Services.AddTokenProtection(tokenKeys, activeKeyId);
 
     // Ring adapter: MOCK by default (local/dev). Set Ring:UseLive=true (and provide
     // the base URLs + credentials) to wire the real client. Production MUST NOT run
@@ -93,7 +124,17 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
 
     // Identity (email magic link). Email sender: log-only in Development; a real
     // provider must be registered outside Development or startup fails.
-    builder.Services.AddIdentity(builder.Environment.IsDevelopment());
+    builder.Services.AddIdentity(
+        builder.Environment.IsDevelopment(),
+        new Watchdog.Infrastructure.Accounts.EmailProviderConfig
+        {
+            Provider = Config("EMAIL_PROVIDER"),
+            AwsRegion = Config("AWS_REGION"),
+            FromAddress = Config("EMAIL_FROM_ADDRESS"),
+            FromName = Config("EMAIL_FROM_NAME"),
+            // AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are read by the AWS SDK
+            // from the environment; the app never reads or logs them.
+        });
     builder.Services.AddScoped<Watchdog.Api.Auth.CurrentSession>();
 
     builder.Services.AddLinkingAndDiscovery();

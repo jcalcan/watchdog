@@ -47,12 +47,16 @@ services:
         sync: false
       - key: APP_BASE_URL               # public https URL of this service
         sync: false
-      # --- Email provider (magic-link): names only; no provider chosen yet ---
-      - key: EMAIL_PROVIDER
+      # --- Email provider: Amazon SES (names only; set values in the dashboard) ---
+      - key: EMAIL_PROVIDER             # "ses"
         sync: false
-      - key: EMAIL_API_KEY
+      - key: AWS_REGION                 # SES region (read by the AWS SDK)
         sync: false
-      - key: EMAIL_FROM_ADDRESS
+      - key: AWS_ACCESS_KEY_ID          # IAM key id for the least-privilege SES user
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY      # IAM secret
+        sync: false
+      - key: EMAIL_FROM_ADDRESS         # verified SES identity (From)
         sync: false
       - key: EMAIL_FROM_NAME
         sync: false
