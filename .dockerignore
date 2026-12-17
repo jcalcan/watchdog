@@ -1,0 +1,44 @@
+# Keep the build context small and never ship local state or secrets.
+
+# VCS
+.git
+.gitignore
+
+# .NET build artifacts
+**/bin
+**/obj
+*.user
+
+# Node / client build output and deps (the image rebuilds the client)
+client/node_modules
+client/dist
+
+# Local secrets and env files (names-only .env.example is fine to include,
+# but real .env must never enter an image)
+.env
+.env.local
+.env.*
+!.env.example
+.tmp_pgpw
+
+# Local databases / dumps
+*.db
+*.sqlite
+*.sqlite3
+*.sql.gz
+
+# Local toolchain / sandbox dirs
+.dotnet-home
+.nuget-pkgs
+.tmp
+.dotnet-tools
+
+# Editor / OS cruft
+.DS_Store
+.vs
+.vscode
+.idea
+
+# Specs/docs/kiro config are not needed in the runtime image
+.kiro
+docs

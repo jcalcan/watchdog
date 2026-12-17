@@ -1,4 +1,5 @@
 using Watchdog.Core.Linking;
+using Microsoft.EntityFrameworkCore;
 using Watchdog.Core.Webhooks;
 using Watchdog.Infrastructure;
 using Watchdog.Infrastructure.Health;
@@ -129,9 +130,48 @@ else
     builder.Services.AddWatchdogCore();
 }
 
+// Forwarded headers: Render terminates TLS at its proxy, so honor
+// X-Forwarded-Proto/For to see the real scheme/IP (needed for Secure cookies and
+// per-IP rate limiting). Configured before anything that reads scheme/IP.
+builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(o =>
+{
+    o.ForwardedHeaders =
+        Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto
+        | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor;
+    // Render's proxy is not in a fixed known-network list; clear the restrictions
+    // so the single forwarded hop is honored behind the platform proxy.
+    o.KnownNetworks.Clear();
+    o.KnownProxies.Clear();
+});
+
 var app = builder.Build();
 
+// Apply EF migrations on startup ONLY when explicitly enabled, with a clear log
+// line and a hard failure exit if it fails (so a bad deploy does not serve on a
+// stale schema). Off by default: staging runs it once, verified, before enabling.
+if (!string.IsNullOrWhiteSpace(databaseUrl)
+    && string.Equals(Config("WATCHDOG_APPLY_MIGRATIONS"), "true", StringComparison.OrdinalIgnoreCase))
+{
+    using var scope = app.Services.CreateScope();
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    try
+    {
+        var db = scope.ServiceProvider
+            .GetRequiredService<Watchdog.Infrastructure.Persistence.WatchdogDbContext>();
+        logger.LogInformation("WATCHDOG_APPLY_MIGRATIONS=true: applying EF migrations…");
+        db.Database.Migrate();
+        logger.LogInformation("EF migrations applied successfully.");
+    }
+    catch (Exception ex)
+    {
+        logger.LogCritical(ex, "EF migration on startup FAILED; exiting.");
+        Environment.Exit(1);
+    }
+}
+
 // Configure the HTTP request pipeline.
+app.UseForwardedHeaders();
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -143,6 +183,11 @@ app.UseStatusCodePages();
 app.UseHttpsRedirection();
 app.UseRateLimiter();
 
+// Serve the built React client (wwwroot) and fall back to index.html for SPA
+// routes, so the API and client ship as one Render web service.
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 // Resolve the session cookie into CurrentSession before controllers run.
 // Only active when persistence (and thus identity) is wired.
 if (!string.IsNullOrWhiteSpace(databaseUrl))
@@ -151,6 +196,10 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
 }
 
 app.MapControllers();
+
+// SPA fallback: any non-API, non-health route serves the React index.html so
+// client-side routing works. API/health paths are handled above.
+app.MapFallbackToFile("index.html");
 
 app.Run();
 
