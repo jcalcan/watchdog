@@ -5,6 +5,7 @@ import Footer from './components/Footer'
 import SignIn from './screens/SignIn'
 import LinkScreen from './screens/LinkScreen'
 import {
+  fetchLinkStatus,
   fetchMe,
   isSessionExpired,
   LinkState,
@@ -31,10 +32,9 @@ function App() {
   const [auth, setAuth] = useState<AuthState>({ status: 'checking' })
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null)
 
-  // TODO: drive this from GET /api/ring/link-status once the backend exposes it.
-  // No link-state endpoint exists yet, so the state is held locally and defaults
-  // to "claimed" for signed-in households. Replace with a fetch on mount.
-  const [linkState, setLinkState] = useState<LinkState>(LinkState.Claimed)
+  // Ring link state, loaded from GET /api/ring/link-status once signed in.
+  // Null while unknown/loading so the Link screen can show a loading state.
+  const [linkState, setLinkState] = useState<LinkState | null>(null)
 
   const handleSessionExpired = useCallback(() => {
     setSelectedDevice(null)
@@ -63,6 +63,24 @@ function App() {
     return () => controller.abort()
   }, [])
 
+  // Load the Ring link state once signed in. A 401 routes back to sign-in.
+  useEffect(() => {
+    if (auth.status !== 'signed-in') return
+    const controller = new AbortController()
+    fetchLinkStatus(controller.signal)
+      .then((status) => {
+        if (!controller.signal.aborted) setLinkState(status.state)
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        if (isSessionExpired(err)) {
+          handleSessionExpired()
+        }
+        // Other errors leave linkState null; the Link screen shows "unavailable".
+      })
+    return () => controller.abort()
+  }, [auth.status, handleSessionExpired])
+
   async function handleSignOut() {
     try {
       await signOut()
@@ -70,6 +88,7 @@ function App() {
       // Even if the call fails, drop the client-side session view.
     }
     setSelectedDevice(null)
+    setLinkState(null)
     setAuth({ status: 'signed-out', message: null })
   }
 
@@ -100,10 +119,16 @@ function App() {
         </button>
       </header>
 
-      <LinkScreen
-        linkState={linkState}
-        onUnlinked={() => setLinkState(LinkState.Unlinked)}
-      />
+      {linkState === null ? (
+        <section className="wd-panel" aria-label="Ring link">
+          <p className="wd-status">Loading Ring link status…</p>
+        </section>
+      ) : (
+        <LinkScreen
+          linkState={linkState}
+          onUnlinked={() => setLinkState(LinkState.Unlinked)}
+        />
+      )}
 
       <main className="wd-main">
         <section className="wd-panel wd-panel-devices" aria-label="Devices">

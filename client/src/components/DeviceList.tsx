@@ -20,15 +20,12 @@ function batteryLabel(percent: number | null): string {
 }
 
 /**
- * Latest signal label as text. The Device DTO does not carry a signal field,
- * so there is no per-row value to show yet; the signal series lives on the
- * /history endpoint (rendered by the health chart).
- *
- * TODO: show a real latest-signal value here once the backend adds it to the
- * device list DTO (e.g. a `latestSignal` field). Until then show "—".
+ * Latest signal label as text, from the device's newest health sample. Ring
+ * reports signal strength as a qualitative string (e.g. "good"); "—" when no
+ * sample exists yet.
  */
-function signalLabel(): string {
-  return '—'
+function signalLabel(value: string | null | undefined): string {
+  return value == null || value === '' ? '—' : value
 }
 
 /**
@@ -119,7 +116,7 @@ export function DeviceList({
               <span className="wd-device-battery">
                 Battery: {batteryLabel(device.latestBatteryPercent)}
               </span>
-              <span className="wd-device-signal">Signal: {signalLabel()}</span>
+              <span className="wd-device-signal">Signal: {signalLabel(device.latestSignalStrength)}</span>
             </button>
           </li>
         )

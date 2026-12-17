@@ -24,22 +24,28 @@ public sealed class EfDashboardQueries : IDashboardQueries
         var views = new List<DeviceView>(devices.Count);
         foreach (var d in devices)
         {
-            // Latest battery reading: the most recent sample that reported one.
-            // Ordering is done client-side after materializing the (small, 7-day
-            // retention) battery samples, because the SQLite test provider cannot
-            // ORDER BY a DateTimeOffset; Postgres would order server-side fine.
-            var batterySamples = await _db.HealthSamples
-                .Where(s => s.DeviceId == d.Id && s.BatteryPercent != null)
-                .Select(s => new { s.SampledAt, s.BatteryPercent })
+            // Materialize this device's samples once (small, 7-day retention) and
+            // compute the latest readings client-side: the SQLite test provider
+            // cannot ORDER BY a DateTimeOffset; Postgres would order server-side.
+            var samples = await _db.HealthSamples
+                .Where(s => s.DeviceId == d.Id)
+                .Select(s => new { s.SampledAt, s.BatteryPercent, s.SignalStrength })
                 .ToListAsync(cancellationToken);
-            var latestBattery = batterySamples
+
+            // Latest battery: newest sample that actually reported a battery value.
+            var latestBattery = samples
+                .Where(s => s.BatteryPercent != null)
                 .OrderByDescending(s => s.SampledAt)
                 .Select(s => s.BatteryPercent)
                 .FirstOrDefault();
 
+            // Latest signal + sampled_at: the newest sample overall (null if none).
+            var newest = samples.OrderByDescending(s => s.SampledAt).FirstOrDefault();
+
             views.Add(new DeviceView(
                 d.Id, d.RingDeviceId, d.Name, d.Kind, d.PowerType,
-                d.LastOnlineState, d.LastSeenAt, latestBattery, d.RemovedAt));
+                d.LastOnlineState, d.LastSeenAt, latestBattery, d.RemovedAt,
+                newest?.SignalStrength, newest?.SampledAt));
         }
 
         return views;
@@ -105,6 +111,39 @@ public sealed class EfDashboardQueries : IDashboardQueries
             .ToList();
 
         return new DeviceHealthHistory(battery, online, signal);
+    }
+
+    public async Task<LinkStatusView> GetLinkStatusAsync(
+        Guid householdId, CancellationToken cancellationToken = default)
+    {
+        // Project ONLY the fields the UI needs; never load/return account id,
+        // tokens, nonce, scopes, or any secret.
+        var link = await _db.RingAccountLinks
+            .Where(l => l.HouseholdId == householdId)
+            .Select(l => new
+            {
+                l.ClaimStatus,
+                l.NeedsRelink,
+                l.LinkedAt,
+                l.UnlinkedAt,
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (link is null || link.UnlinkedAt is not null)
+        {
+            // No link, or it was unlinked -> unlinked.
+            return new LinkStatusView(LinkStatus.Unlinked, LinkedAt: null, link?.UnlinkedAt);
+        }
+        if (link.NeedsRelink)
+        {
+            return new LinkStatusView(LinkStatus.NeedsRelink, link.LinkedAt, null);
+        }
+
+        var state = link.ClaimStatus == Watchdog.Core.Domain.ClaimStatus.Claimed
+            ? LinkStatus.Claimed
+            : LinkStatus.Awaiting;
+        // LinkedAt is only meaningful once claimed.
+        return new LinkStatusView(state, state == LinkStatus.Claimed ? link.LinkedAt : null, null);
     }
 
     private async Task<bool> OwnsDeviceAsync(Guid householdId, Guid deviceId, CancellationToken ct) =>

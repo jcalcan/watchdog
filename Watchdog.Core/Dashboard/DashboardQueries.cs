@@ -12,7 +12,9 @@ public sealed record DeviceView(
     bool? LastOnlineState,
     DateTimeOffset? LastSeenAt,
     int? LatestBatteryPercent,
-    DateTimeOffset? RemovedAt);
+    DateTimeOffset? RemovedAt,
+    string? LatestSignalStrength,
+    DateTimeOffset? LatestSampledAt);
 
 /// <summary>A single health sample point for charting.</summary>
 public sealed record HealthSampleView(
@@ -81,6 +83,14 @@ public interface IDashboardQueries
         DateTimeOffset? from,
         DateTimeOffset? to,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the household's Ring link state (state + safe timestamps only).
+    /// Scoped to the household; never exposes the Ring account id, tokens, nonce,
+    /// scopes, or any secret.
+    /// </summary>
+    Task<LinkStatusView> GetLinkStatusAsync(
+        Guid householdId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Limits for dashboard chart queries.</summary>
@@ -88,4 +98,22 @@ public static class DashboardLimits
 {
     /// <summary>Max sample points returned per series, to bound payload size.</summary>
     public const int MaxPoints = 5000;
+}
+
+/// <summary>
+/// The household's Ring link state for the UI. Carries ONLY the state and safe
+/// timestamps — never the Ring account id, tokens, nonce, scopes, or any secret.
+/// </summary>
+public sealed record LinkStatusView(
+    string State,
+    DateTimeOffset? LinkedAt,
+    DateTimeOffset? UnlinkedAt);
+
+/// <summary>The four UI-facing link states.</summary>
+public static class LinkStatus
+{
+    public const string Unlinked = "unlinked";
+    public const string Awaiting = "awaiting";
+    public const string Claimed = "claimed";
+    public const string NeedsRelink = "needs_relink";
 }

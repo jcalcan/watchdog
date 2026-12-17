@@ -20,6 +20,8 @@ const batteryDevice: Device = {
   lastSeenAt: '2024-01-01T00:00:00Z',
   latestBatteryPercent: 72,
   removedAt: null,
+  latestSignalStrength: 'good',
+  latestSampledAt: '2024-01-01T00:00:00Z',
 }
 
 const removedLinePowered: Device = {
@@ -32,6 +34,8 @@ const removedLinePowered: Device = {
   lastSeenAt: '2024-01-01T00:00:00Z',
   latestBatteryPercent: null,
   removedAt: '2024-02-01T00:00:00Z',
+  latestSignalStrength: null,
+  latestSampledAt: null,
 }
 
 afterEach(() => {
@@ -61,6 +65,9 @@ describe('DeviceList (R2/R3)', () => {
     expect(screen.getByText(/Battery: —/)).toBeInTheDocument()
     // Removed badge only on the removed device.
     expect(screen.getByText('Removed')).toBeInTheDocument()
+    // Latest signal from the DTO, and "—" when no sample exists.
+    expect(screen.getByText(/Signal: good/)).toBeInTheDocument()
+    expect(screen.getByText(/Signal: —/)).toBeInTheDocument()
   })
 
   it('shows the empty state when there are no devices', async () => {

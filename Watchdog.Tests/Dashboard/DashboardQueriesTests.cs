@@ -116,6 +116,110 @@ public class DashboardQueriesTests
         Assert.Equal(55, Assert.Single(devices).LatestBatteryPercent);
     }
 
+    [Fact]
+    public async Task Device_list_includes_latest_signal_from_newest_sample()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var deviceId = SeedDevice(db, HouseholdA, "dev-1");
+        var t0 = DateTimeOffset.Parse("2026-12-15T00:00:00Z");
+        AddSample(db, deviceId, t0, true, 90, "good");
+        AddSample(db, deviceId, t0.AddHours(6), true, 55, "weak"); // newest -> signal "weak"
+        db.SaveChanges();
+
+        var queries = new EfDashboardQueries(db);
+        var device = Assert.Single(await queries.GetDevicesAsync(HouseholdA));
+        Assert.Equal("weak", device.LatestSignalStrength);
+        Assert.Equal(t0.AddHours(6), device.LatestSampledAt);
+    }
+
+    [Fact]
+    public async Task Device_with_no_samples_has_null_latest_fields()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        SeedDevice(db, HouseholdA, "dev-nosamples");
+        db.SaveChanges();
+
+        var queries = new EfDashboardQueries(db);
+        var device = Assert.Single(await queries.GetDevicesAsync(HouseholdA));
+        Assert.Null(device.LatestSignalStrength);
+        Assert.Null(device.LatestSampledAt);
+        Assert.Null(device.LatestBatteryPercent);
+    }
+
+    [Fact]
+    public async Task Link_status_reports_each_state_and_leaks_no_secrets()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        db.Households.Add(new Household { Id = HouseholdA, CreatedAt = DateTimeOffset.UtcNow });
+        db.SaveChanges();
+        var queries = new EfDashboardQueries(db);
+
+        // No link -> unlinked.
+        Assert.Equal(LinkStatus.Unlinked, (await queries.GetLinkStatusAsync(HouseholdA)).State);
+
+        // Unclaimed -> awaiting.
+        var link = new RingAccountLink
+        {
+            Id = Guid.NewGuid(),
+            HouseholdId = HouseholdA,
+            RingAccountId = "secret-account-id",
+            EncryptedAccessToken = "secret-access",
+            EncryptedRefreshToken = "secret-refresh",
+            ClaimStatus = ClaimStatus.Unclaimed,
+            Scopes = "secret-scope",
+        };
+        db.RingAccountLinks.Add(link);
+        db.SaveChanges();
+        Assert.Equal(LinkStatus.Awaiting, (await queries.GetLinkStatusAsync(HouseholdA)).State);
+
+        // Claimed -> claimed, with LinkedAt surfaced.
+        link.ClaimStatus = ClaimStatus.Claimed;
+        link.LinkedAt = DateTimeOffset.Parse("2026-12-15T00:00:00Z");
+        db.SaveChanges();
+        var claimed = await queries.GetLinkStatusAsync(HouseholdA);
+        Assert.Equal(LinkStatus.Claimed, claimed.State);
+        Assert.Equal(link.LinkedAt, claimed.LinkedAt);
+
+        // needs_relink -> needs_relink.
+        link.NeedsRelink = true;
+        db.SaveChanges();
+        Assert.Equal(LinkStatus.NeedsRelink, (await queries.GetLinkStatusAsync(HouseholdA)).State);
+
+        // Unlinked timestamp -> unlinked regardless of claim status.
+        link.NeedsRelink = false;
+        link.UnlinkedAt = DateTimeOffset.Parse("2026-12-16T00:00:00Z");
+        db.SaveChanges();
+        Assert.Equal(LinkStatus.Unlinked, (await queries.GetLinkStatusAsync(HouseholdA)).State);
+    }
+
+    [Fact]
+    public async Task Link_status_is_household_scoped()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        db.Households.Add(new Household { Id = HouseholdA, CreatedAt = DateTimeOffset.UtcNow });
+        db.Households.Add(new Household { Id = HouseholdB, CreatedAt = DateTimeOffset.UtcNow });
+        db.RingAccountLinks.Add(new RingAccountLink
+        {
+            Id = Guid.NewGuid(),
+            HouseholdId = HouseholdB,
+            RingAccountId = "b-account",
+            EncryptedAccessToken = "x",
+            EncryptedRefreshToken = "y",
+            ClaimStatus = ClaimStatus.Claimed,
+            LinkedAt = DateTimeOffset.UtcNow,
+        });
+        db.SaveChanges();
+        var queries = new EfDashboardQueries(db);
+
+        // Household A has no link of its own; B's claimed link must not leak to A.
+        Assert.Equal(LinkStatus.Unlinked, (await queries.GetLinkStatusAsync(HouseholdA)).State);
+        Assert.Equal(LinkStatus.Claimed, (await queries.GetLinkStatusAsync(HouseholdB)).State);
+    }
+
     private static Guid SeedDevice(WatchdogDbContext db, Guid householdId, string ringId)
     {
         if (!db.Households.Any(h => h.Id == householdId))

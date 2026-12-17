@@ -77,6 +77,10 @@ export interface Device {
   latestBatteryPercent: number | null;
   /** ISO timestamp when the device was removed; null/undefined means present. */
   removedAt?: string | null;
+  /** Latest signal strength as text (e.g. "good"); null when no sample exists. */
+  latestSignalStrength?: string | null;
+  /** ISO timestamp of the newest health sample; null when none exists. */
+  latestSampledAt?: string | null;
 }
 
 /** Latest signal reading for a device, or null when none is available. */
@@ -193,6 +197,21 @@ export async function signOut(): Promise<void> {
 }
 
 // --- Ring link ------------------------------------------------------------
+
+/**
+ * The household's Ring link status. Carries only the state and safe timestamps;
+ * the backend never returns the Ring account id, tokens, nonce, or secrets.
+ */
+export interface LinkStatus {
+  state: LinkState;
+  linkedAt: string | null;
+  unlinkedAt: string | null;
+}
+
+/** GET /api/ring/link-status — the household's current link state. */
+export function fetchLinkStatus(signal?: AbortSignal): Promise<LinkStatus> {
+  return getJson<LinkStatus>("/api/ring/link-status", signal);
+}
 
 /**
  * POST /auth/ring/unlink — disconnect the linked Ring account. Mutating, so it
