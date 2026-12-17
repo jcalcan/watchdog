@@ -28,12 +28,14 @@ here creates Ring credentials or makes live Ring calls.
    - `RING_API_BASE_URL`, `RING_AUTH_BASE_URL` — the Ring API / OAuth bases.
    - `APP_BASE_URL` — the public `https://watchdog-staging-….onrender.com` URL
      (set after the service gets its URL; redeploy to apply).
-   - Email (Amazon SES): `EMAIL_PROVIDER=ses`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
-     `AWS_SECRET_ACCESS_KEY`, `EMAIL_FROM_ADDRESS` (a **verified** SES identity),
-     `EMAIL_FROM_NAME`. **Production refuses to start if `EMAIL_PROVIDER` is set
-     but required SES config is missing**, and refuses to start with no provider
-     at all. Do NOT create the AWS account/keys as part of this task. See the IAM
-     policy shape below.
+   - Email (Amazon SES): `EMAIL_PROVIDER=ses`, `AWS_REGION=us-east-1`,
+     `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+     `EMAIL_FROM_ADDRESS=login@watchdogforring.com` (covered by the verified
+     `watchdogforring.com` domain identity; DKIM must finish publishing),
+     `EMAIL_FROM_NAME` (e.g. `Watchdog`). **Production refuses to start if
+     `EMAIL_PROVIDER` is set but required SES config is missing**, and refuses to
+     start with no provider at all. Do NOT create the AWS account/keys as part of
+     this task. See the IAM policy below.
 5. **First boot runs migrations.** `WATCHDOG_APPLY_MIGRATIONS=true` is set in the
    blueprint, so the first start applies EF migrations (logged; the process exits
    non-zero if they fail). After the first successful boot, **set it to `false`**
@@ -61,31 +63,46 @@ here creates Ring credentials or makes live Ring calls.
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | least-privilege SES IAM user            | **yes**           |
 | `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME`      | verified SES From identity + name       | yes               |
 
-### Least-privilege SES IAM policy (shape — no account/keys created here)
+### Least-privilege SES IAM policy (watchdogforring.com — no account/keys created here)
 
-Attach a policy like this to a dedicated IAM user whose keys become
-`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`. It allows SESv2 `SendEmail`
-only, restricted to the one verified identity the app sends from.
+Concrete values for this deployment:
+
+- Region: **us-east-1**
+- Verified identity: the **domain** `watchdogforring.com` (DKIM being published)
+- From address: **login@watchdogforring.com** (covered by the domain identity)
+
+Attach this policy to a dedicated IAM user whose keys become
+`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`. It allows SESv2 `SendEmail` only,
+restricted to the `watchdogforring.com` identity, and the `FromAddress`
+condition pins the exact sender to `login@watchdogforring.com`. Replace
+`<account-id>` with the AWS account number.
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "WatchdogSesSendFromVerifiedIdentityOnly",
+      "Sid": "WatchdogSesSendFromLoginIdentityOnly",
       "Effect": "Allow",
       "Action": "ses:SendEmail",
-      "Resource": "arn:aws:ses:<region>:<account-id>:identity/<EMAIL_FROM_ADDRESS>"
+      "Resource": "arn:aws:ses:us-east-1:<account-id>:identity/watchdogforring.com",
+      "Condition": {
+        "StringEquals": {
+          "ses:FromAddress": "login@watchdogforring.com"
+        }
+      }
     }
   ]
 }
 ```
 
-Notes: `ses:SendEmail` is the SESv2 send action; scoping `Resource` to the
-`identity/<from-address>` ARN limits the key to sending from that verified
-address only. Do not broaden to `ses:SendRawEmail` or `*`. The From address
-must be a verified SES identity (or verified domain), and the account must be
-out of the SES sandbox to email arbitrary recipients.
+Notes: `ses:SendEmail` is the SESv2 send action. Scoping `Resource` to the
+`identity/watchdogforring.com` ARN limits the key to the verified domain, and the
+`ses:FromAddress` condition narrows it to the one login address. Do not broaden
+to `ses:SendRawEmail` or `*`. The domain must finish DKIM verification, and the
+account must be out of the SES sandbox to email arbitrary recipients (in the
+sandbox, each recipient must also be verified). `EMAIL_FROM_ADDRESS` must be set
+to `login@watchdogforring.com` and `AWS_REGION` to `us-east-1`.
 
 ## Expected monthly cost (staging, approximate — confirm current Render pricing)
 
