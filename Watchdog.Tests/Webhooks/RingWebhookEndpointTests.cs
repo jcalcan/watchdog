@@ -27,10 +27,50 @@ public class RingWebhookEndpointTests
             SignatureHeader = WebhookTestFactory.SignatureHeader,
         }));
 
+    // Fixed reference instant used wherever a test does not care about the exact
+    // time; 2026-12-15T10:00:00Z == 1797148800000 ms since the Unix epoch.
+    private const long DefaultTimestampMs = 1797148800000L;
+
+    /// <summary>
+    /// Builds the REAL Ring v1.1 webhook envelope. Device-scoped events (motion,
+    /// button, online/offline, contact) carry the device id in
+    /// <c>data.attributes.source</c> with <c>source_type:"devices"</c>. Pass
+    /// <paramref name="device"/> = null for user/account-scoped events
+    /// (app_integration_*, subscription_*) which use <c>source_type:"users"</c>
+    /// and the account id as the source, with no device.
+    /// </summary>
+    private static string Envelope(
+        string eventType,
+        string eventId,
+        string account = AccountId,
+        string? device = MotionDeviceRingId,
+        string? subType = null,
+        long? timestampMs = DefaultTimestampMs)
+    {
+        var isDeviceScoped = device is not null;
+        var source = isDeviceScoped ? device : account;
+        var sourceType = isDeviceScoped ? "devices" : "users";
+
+        var attrs = new StringBuilder();
+        attrs.Append($"\"source\":\"{source}\",\"source_type\":\"{sourceType}\"");
+        if (timestampMs is { } ms)
+        {
+            attrs.Append($",\"timestamp\":{ms}");
+        }
+        if (subType is not null)
+        {
+            attrs.Append($",\"sub_type\":\"{subType}\"");
+        }
+
+        return
+            "{\"meta\":{\"version\":\"1.1\",\"time\":\"2026-12-15T10:00:00Z\"," +
+            $"\"request_id\":\"{eventId}\",\"account_id\":\"{account}\"}}," +
+            $"\"data\":{{\"id\":\"data-{eventId}\",\"type\":\"{eventType}\"," +
+            $"\"attributes\":{{{attrs}}}}}}}";
+    }
+
     private static string MotionBody(string eventId, string account = AccountId, string device = MotionDeviceRingId) =>
-        $$"""
-        {"event_type":"motion_detected","account_id":"{{account}}","device_id":"{{device}}","event_id":"{{eventId}}","event_time":"2026-12-15T10:00:00Z"}
-        """;
+        Envelope("motion_detected", eventId, account, device);
 
     private static HttpRequestMessage SignedRequest(string body)
     {
@@ -152,7 +192,7 @@ public class RingWebhookEndpointTests
         var client = factory.CreateClient();
         await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
 
-        var body = $$"""{"event_type":"doorbell_dinged","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-unknown-type"}""";
+        var body = Envelope("doorbell_dinged", "evt-unknown-type", device: MotionDeviceRingId, timestampMs: null);
         var response = await client.SendAsync(SignedRequest(body));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
@@ -189,7 +229,7 @@ public class RingWebhookEndpointTests
         var client = factory.CreateClient();
         await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
 
-        var body = $$"""{"event_type":"some_future_event","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-unknown-dup"}""";
+        var body = Envelope("some_future_event", "evt-unknown-dup", device: MotionDeviceRingId, timestampMs: null);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
 
@@ -235,13 +275,17 @@ public class RingWebhookEndpointTests
         const string deviceRingId = "ring-device-0002";
         await factory.SeedLinkedHouseholdAsync(AccountId, deviceRingId, "Backyard");
 
-        string Evt(string type, string id, string time) =>
-            $$"""{"event_type":"{{type}}","account_id":"{{AccountId}}","device_id":"{{deviceRingId}}","event_id":"{{id}}","event_time":"{{time}}"}""";
+        string Evt(string type, string id, DateTimeOffset time) =>
+            Envelope(type, id, device: deviceRingId, timestampMs: time.ToUnixTimeMilliseconds());
 
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(Evt("device_online", "on-1", "2026-12-15T10:00:00Z")))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(Evt("device_offline", "off-1", "2026-12-15T11:00:00Z")))).StatusCode);
+        var at10 = DateTimeOffset.Parse("2026-12-15T10:00:00Z");
+        var at11 = DateTimeOffset.Parse("2026-12-15T11:00:00Z");
+        var at09 = DateTimeOffset.Parse("2026-12-15T09:00:00Z");
+
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(Evt("device_online", "on-1", at10)))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(Evt("device_offline", "off-1", at11)))).StatusCode);
         // A LATE online stamped 09:00 arrives last; must NOT flip current state.
-        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(Evt("device_online", "on-late", "2026-12-15T09:00:00Z")))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(Evt("device_online", "on-late", at09)))).StatusCode);
 
         await factory.DrainOutboxAsync();
 
@@ -263,7 +307,7 @@ public class RingWebhookEndpointTests
         var client = factory.CreateClient();
         await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
 
-        var body = $$"""{"event_type":"button_press","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-button","event_time":"2026-12-15T10:00:00Z"}""";
+        var body = Envelope("button_press", "evt-button", device: MotionDeviceRingId);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
         await factory.DrainOutboxAsync();
 
@@ -280,7 +324,7 @@ public class RingWebhookEndpointTests
         await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
 
         // A sub_type we do not recognize must be passed through, not dropped.
-        var body = $$"""{"event_type":"motion_detected","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-subtype","sub_type":"spaceship","event_time":"2026-12-15T10:00:00Z"}""";
+        var body = Envelope("motion_detected", "evt-subtype", device: MotionDeviceRingId, subType: "spaceship");
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
         await factory.DrainOutboxAsync();
 
@@ -302,7 +346,7 @@ public class RingWebhookEndpointTests
         var client = factory.CreateClient();
         await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
 
-        var body = $$"""{"event_type":"app_integration_removed","account_id":"{{AccountId}}","event_id":"evt-removed"}""";
+        var body = Envelope("app_integration_removed", "evt-removed", device: null, timestampMs: null);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
         await factory.DrainOutboxAsync();
 
@@ -320,7 +364,7 @@ public class RingWebhookEndpointTests
         var client = factory.CreateClient();
         var (householdId, _) = await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
 
-        var activated = $$"""{"event_type":"subscription_activated","account_id":"{{AccountId}}","event_id":"evt-sub-on","sub_type":"paid"}""";
+        var activated = Envelope("subscription_activated", "evt-sub-on", device: null, subType: "paid", timestampMs: null);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(activated))).StatusCode);
         await factory.DrainOutboxAsync();
 
@@ -329,7 +373,7 @@ public class RingWebhookEndpointTests
         Assert.Equal("active", afterActivate.Status);
         Assert.Equal("paid", afterActivate.SubType);
 
-        var deactivated = $$"""{"event_type":"subscription_deactivated","account_id":"{{AccountId}}","event_id":"evt-sub-off","sub_type":"paid"}""";
+        var deactivated = Envelope("subscription_deactivated", "evt-sub-off", device: null, subType: "paid", timestampMs: null);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(deactivated))).StatusCode);
         await factory.DrainOutboxAsync();
 
@@ -339,13 +383,50 @@ public class RingWebhookEndpointTests
     }
 
     [Fact]
+    public async Task App_integration_added_lifecycle_payload_parses_and_audits_200()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        var (householdId, _) = await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId);
+
+        // The exact shape Ring sends for the account-link lifecycle event
+        // (amazon_vision_api/notifications/app_integration_added.md): a nested
+        // v1.1 envelope with source_type "users" and NO device, timestamp in
+        // epoch milliseconds.
+        var body =
+            "{\"meta\":{\"version\":\"1.1\",\"time\":\"2026-12-17T04:12:00Z\"," +
+            $"\"request_id\":\"evt-app-added\",\"account_id\":\"{AccountId}\"}}," +
+            "\"data\":{\"id\":\"data-app-added\",\"type\":\"app_integration_added\"," +
+            $"\"attributes\":{{\"source\":\"{AccountId}\",\"source_type\":\"users\",\"timestamp\":1797148800000}}}}}}";
+
+        var response = await client.SendAsync(SignedRequest(body));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        // The envelope parsed: an event row is stored for this household with no
+        // device (account-scoped), and the dedupe key is meta.request_id.
+        var stored = await factory.WithDbAsync(db =>
+            db.WebhookEvents.SingleAsync(e => e.ProviderEventId == "evt-app-added"));
+        Assert.Equal("app_integration_added", stored.EventType);
+        Assert.Equal(householdId, stored.HouseholdId);
+        Assert.Null(stored.DeviceId);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1797148800000), stored.EventTimeUtc);
+
+        // The side effect is a documented no-op (the link already exists from the
+        // OAuth flow): draining must not error and must leave the link intact.
+        await factory.DrainOutboxAsync();
+        var link = await factory.WithDbAsync(db =>
+            db.RingAccountLinks.SingleAsync(l => l.RingAccountId == AccountId));
+        Assert.Null(link.UnlinkedAt);
+    }
+
+    [Fact]
     public async Task Contact_sensor_event_is_stored_under_contact_scope_no_alert()
     {
         using var factory = new WebhookTestFactory();
         var client = factory.CreateClient();
         await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId, "Front Door Sensor");
 
-        var body = $$"""{"event_type":"contact_sensor_faulted","account_id":"{{AccountId}}","device_id":"{{MotionDeviceRingId}}","event_id":"evt-contact","event_time":"2026-12-15T10:00:00Z"}""";
+        var body = Envelope("contact_sensor_faulted", "evt-contact", device: MotionDeviceRingId);
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
         await factory.DrainOutboxAsync();
 
