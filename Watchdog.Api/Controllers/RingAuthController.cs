@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Watchdog.Api.Auth;
+using Watchdog.Core.Discovery;
 using Watchdog.Core.Linking;
 using Watchdog.Infrastructure.Persistence;
 
@@ -26,17 +27,20 @@ namespace Watchdog.Api.Controllers;
 public sealed class RingAuthController : ControllerBase
 {
     private readonly AccountLinkingService _linking;
+    private readonly DeviceDiscoveryService _discovery;
     private readonly CurrentSession _current;
     private readonly WatchdogDbContext _db;
     private readonly ILogger<RingAuthController> _logger;
 
     public RingAuthController(
         AccountLinkingService linking,
+        DeviceDiscoveryService discovery,
         CurrentSession current,
         WatchdogDbContext db,
         ILogger<RingAuthController> logger)
     {
         _linking = linking;
+        _discovery = discovery;
         _current = current;
         _db = db;
         _logger = logger;
@@ -95,6 +99,15 @@ public sealed class RingAuthController : ControllerBase
         var result = await _linking.CompleteLinkAsync(
             _current.HouseholdId, body.Nonce!, body.TimeMs, accountIdentifier, cancellationToken);
 
+        // On a successful claim, discover devices right away so the dashboard is
+        // populated without a second manual step. Discovery is best-effort: the
+        // link is already claimed, so a discovery hiccup must not fail the claim.
+        // The dashboard and the Refresh button provide a retry path.
+        if (result is ClaimResult.Claimed)
+        {
+            await TryDiscoverAfterClaimAsync(_current.HouseholdId, cancellationToken);
+        }
+
         return result switch
         {
             ClaimResult.Claimed => Ok(new { linked = true }),
@@ -123,6 +136,26 @@ public sealed class RingAuthController : ControllerBase
         }
         await _linking.UnlinkAsync(link.Id, cancellationToken);
         return Ok(new { unlinked = true, householdId });
+    }
+
+    /// <summary>
+    /// Runs discovery after a successful claim, swallowing any failure. Logs only
+    /// the device COUNT on success (never device ids/names); logs a message-only
+    /// line on failure. The claim has already committed, so this never surfaces
+    /// an error to the caller.
+    /// </summary>
+    private async Task TryDiscoverAfterClaimAsync(Guid householdId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var count = await _discovery.DiscoverAsync(householdId, cancellationToken);
+            _logger.LogInformation("Discovery after claim found {Count} devices.", count);
+        }
+        catch (Exception ex)
+        {
+            // Message only; the Refresh button / dashboard auto-discovery retries.
+            _logger.LogWarning("Discovery after claim did not complete: {Message}", ex.Message);
+        }
     }
 
     /// <summary>

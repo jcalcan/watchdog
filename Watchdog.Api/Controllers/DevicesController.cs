@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Mvc;
 using Watchdog.Api.Auth;
 using Watchdog.Core.Dashboard;
+using Watchdog.Core.Discovery;
+using Watchdog.Core.Linking;
 
 namespace Watchdog.Api.Controllers;
 
@@ -18,21 +20,93 @@ namespace Watchdog.Api.Controllers;
 public sealed class DevicesController : ControllerBase
 {
     private readonly IDashboardQueries _queries;
+    private readonly DeviceDiscoveryService _discovery;
     private readonly CurrentSession _current;
+    private readonly ILogger<DevicesController> _logger;
 
-    public DevicesController(IDashboardQueries queries, CurrentSession current)
+    public DevicesController(
+        IDashboardQueries queries,
+        DeviceDiscoveryService discovery,
+        CurrentSession current,
+        ILogger<DevicesController> logger)
     {
         _queries = queries;
+        _discovery = discovery;
         _current = current;
+        _logger = logger;
     }
 
-    /// <summary>Lists the household's devices with online state and latest battery.</summary>
+    /// <summary>
+    /// Lists the household's devices with online state and latest battery.
+    ///
+    /// Self-healing load: if the household's Ring link is eligible (claimed,
+    /// linked, not needs_relink) but the device list is empty — the state the
+    /// staging household was stuck in — run discovery ONCE and re-query, so the
+    /// dashboard populates without the user relinking.
+    /// </summary>
     [HttpGet]
     public async Task<IActionResult> List(CancellationToken cancellationToken)
     {
         var devices = await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken);
+
+        if (!HasActiveDevice(devices))
+        {
+            try
+            {
+                var count = await _discovery.DiscoverAsync(_current.HouseholdId, cancellationToken);
+                _logger.LogInformation("Dashboard auto-discovery found {Count} devices.", count);
+                devices = await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken);
+            }
+            catch (InvalidOperationException)
+            {
+                // Not an eligible link (no link / unclaimed / unlinked): nothing to
+                // discover. Return the empty list; the client shows the correct
+                // connected/not-connected state from link-status.
+            }
+            catch (NeedsRelinkException)
+            {
+                // Relink required: leave the list empty; link-status drives the UI.
+            }
+        }
+
         return Ok(devices);
     }
+
+    /// <summary>
+    /// Re-runs Ring device discovery for the household on demand (the dashboard's
+    /// Refresh devices button) and returns the current device list. Upserts by
+    /// (household, ring device id), so repeated refreshes never duplicate a device.
+    /// </summary>
+    [HttpPost("refresh")]
+    public async Task<IActionResult> Refresh(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var count = await _discovery.DiscoverAsync(_current.HouseholdId, cancellationToken);
+            _logger.LogInformation("Manual refresh discovered {Count} devices.", count);
+        }
+        catch (NeedsRelinkException)
+        {
+            return Problem(
+                title: "Reconnect your Ring account",
+                detail: "Your Ring connection needs to be renewed before devices can refresh.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // No eligible link (no account linked / unclaimed / unlinked).
+            return Problem(
+                title: "No linked Ring account",
+                detail: ex.Message,
+                statusCode: StatusCodes.Status409Conflict);
+        }
+
+        var devices = await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken);
+        return Ok(devices);
+    }
+
+    private static bool HasActiveDevice(IReadOnlyList<DeviceView> devices) =>
+        devices.Any(d => d.RemovedAt is null);
 
     /// <summary>Returns a device's health samples in sampled_at order for charting.</summary>
     [HttpGet("{id:guid}/health")]
