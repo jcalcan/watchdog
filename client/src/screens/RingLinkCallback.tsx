@@ -78,11 +78,17 @@ export default function RingLinkCallback({ signedIn }: { signedIn: boolean }) {
       })
   }, [signedIn, nonce, timeMs])
 
-  // Signed out (and we have params to preserve): sign in first. The params stay
-  // in the URL, so completion resumes when the user returns to /ring/link.
+  // Signed out (and we have params to preserve): sign in first. Pass the pending
+  // /ring/link?nonce&time as the return path so the backend binds it to the
+  // magic-link token; the verified link then redirects back here and completion
+  // resumes even if the email is opened in another tab or on another device.
   if (!signedIn && state.kind !== 'missing') {
+    const pendingReturnPath = `/ring/link${window.location.search}`
     return (
-      <SignIn sessionExpiredMessage="Sign in to finish connecting your Ring account." />
+      <SignIn
+        sessionExpiredMessage="Sign in to finish connecting your Ring account."
+        returnPath={pendingReturnPath}
+      />
     )
   }
   if (state.kind === 'session-expired') {

@@ -8,6 +8,13 @@ interface SignInProps {
    * explains that the session expired. Null on a fresh visit.
    */
   sessionExpiredMessage?: string | null
+  /**
+   * Pending app-local path to resume after the magic-link round-trip (e.g.
+   * "/ring/link?nonce=…&time=…"). Forwarded to the backend so it binds to the
+   * token and the verified link redirects back here, resuming the Ring claim
+   * even when the email is opened in another tab or device.
+   */
+  returnPath?: string | null
 }
 
 type Status = 'idle' | 'loading' | 'sent' | 'error'
@@ -19,7 +26,7 @@ type Status = 'idle' | 'loading' | 'sent' | 'error'
  * result. Loading and error states are surfaced too. A genuine network failure
  * (not a backend response) is the only thing that shows the error state.
  */
-export function SignIn({ sessionExpiredMessage }: SignInProps) {
+export function SignIn({ sessionExpiredMessage, returnPath }: SignInProps) {
   const [email, setEmail] = useState('')
   const [status, setStatus] = useState<Status>('idle')
 
@@ -27,7 +34,7 @@ export function SignIn({ sessionExpiredMessage }: SignInProps) {
     event.preventDefault()
     setStatus('loading')
     try {
-      await requestMagicLink(email)
+      await requestMagicLink(email, returnPath ?? undefined)
       // Neutral outcome: we never branch on whether the account exists.
       setStatus('sent')
     } catch {

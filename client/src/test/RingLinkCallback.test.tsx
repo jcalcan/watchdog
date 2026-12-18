@@ -55,6 +55,36 @@ describe('RingLinkCallback (/ring/link)', () => {
     expect(window.location.search).toContain('time=1700000000000')
   })
 
+  it('renders a usable email form when signed out and forwards the pending return path', async () => {
+    setUrl('?nonce=abc&time=1700000000000')
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 202 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    render(<RingLinkCallback signedIn={false} />)
+
+    // The signed-out callback shows a real email input + submit button (the
+    // mobile gap: no visible form before this fix).
+    const emailInput = screen.getByLabelText(/email/i)
+    const submit = screen.getByRole('button', { name: /send sign-in link/i })
+    expect(emailInput).toBeInTheDocument()
+
+    const user = (await import('@testing-library/user-event')).default.setup()
+    await user.type(emailInput, 'mobile@example.com')
+    await user.click(submit)
+
+    // Neutral sent state renders (usable on mobile), and the request carried the
+    // pending /ring/link return path so the verified link resumes the claim.
+    expect(
+      await screen.findByText(/a link is on its way/i),
+    ).toBeInTheDocument()
+    const [, init] = fetchMock.mock.calls[0]
+    const body = JSON.parse((init as RequestInit).body as string)
+    expect(body.returnPath).toContain('/ring/link?')
+    expect(body.returnPath).toContain('nonce=abc')
+  })
+
   it('shows an expired message when the backend returns 400', async () => {
     setUrl('?nonce=stale&time=1700000000000')
     globalThis.fetch = vi

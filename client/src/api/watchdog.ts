@@ -160,11 +160,17 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
  * always returns 202 and never reveals whether the account exists, so callers
  * must show a neutral confirmation regardless of the response.
  */
-export async function requestMagicLink(email: string): Promise<void> {
+export async function requestMagicLink(
+  email: string,
+  returnPath?: string,
+): Promise<void> {
+  // returnPath (e.g. "/ring/link?nonce=…&time=…") is bound to the magic-link
+  // token server-side and re-sanitized there, so the pending Ring link resumes
+  // after the user clicks the email in any tab or device. Omitted when absent.
   await request("/auth/request-link", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify(returnPath ? { email, returnPath } : { email }),
   });
   // Intentionally ignore the response body/status detail: the UX is neutral.
 }
