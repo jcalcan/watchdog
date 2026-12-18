@@ -4,6 +4,7 @@ import DeviceHealthChart from './components/DeviceHealthChart'
 import Footer from './components/Footer'
 import SignIn from './screens/SignIn'
 import LinkScreen from './screens/LinkScreen'
+import RingLinkCallback from './screens/RingLinkCallback'
 import {
   fetchLinkStatus,
   fetchMe,
@@ -101,6 +102,13 @@ function App() {
         <Footer />
       </div>
     )
+  }
+
+  // Account Link URL (the registered Ring Account Link URL is /ring/link). Ring
+  // redirects the browser here with ?nonce&time. The callback screen reads them,
+  // signs the user in if needed (preserving the params), then completes the link.
+  if (window.location.pathname === '/ring/link') {
+    return <RingLinkCallback signedIn={auth.status === 'signed-in'} />
   }
 
   if (auth.status === 'signed-out') {

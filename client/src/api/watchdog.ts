@@ -213,6 +213,40 @@ export function fetchLinkStatus(signal?: AbortSignal): Promise<LinkStatus> {
   return getJson<LinkStatus>("/api/ring/link-status", signal);
 }
 
+/** Result of completing the Ring account link. */
+export type CompleteLinkResult = "linked" | "expired" | "failed";
+
+/**
+ * POST /auth/ring/complete — claim the pending Ring link for the signed-in
+ * household. Sends { nonce, timeMs } as JSON with the CSRF header (mutating,
+ * session-scoped). The nonce is NEVER logged. 400 "Link expired" maps to
+ * "expired"; any other non-OK maps to "failed"; a 401 throws SessionExpiredError.
+ */
+export async function completeRingLink(
+  nonce: string,
+  timeMs: number,
+): Promise<CompleteLinkResult> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/auth/ring/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify({ nonce, timeMs }),
+  });
+  if (response.status === 401) {
+    throw new SessionExpiredError();
+  }
+  if (response.ok) {
+    return "linked";
+  }
+  if (response.status === 400) {
+    // The backend returns 400 with an "expired" title for a stale nonce window;
+    // treat any 400 here as an expired/invalid link (no body is inspected so the
+    // nonce is never surfaced).
+    return "expired";
+  }
+  return "failed";
+}
+
 /**
  * POST /auth/ring/unlink — disconnect the linked Ring account. Mutating, so it
  * sends the X-CSRF-Token header echoing the wd_csrf cookie.
