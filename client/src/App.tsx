@@ -145,6 +145,7 @@ function App() {
             selectedDeviceId={selectedDevice?.id ?? null}
             onSelect={setSelectedDevice}
             onSessionExpired={handleSessionExpired}
+            linkState={linkState}
           />
         </section>
 

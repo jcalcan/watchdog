@@ -269,6 +269,32 @@ export function fetchDevices(signal?: AbortSignal): Promise<Device[]> {
   return getJson<Device[]>("/api/devices", signal);
 }
 
+/**
+ * POST /api/devices/refresh — re-run Ring device discovery for the household and
+ * return the current device list. Mutating, so it echoes the wd_csrf cookie in
+ * the X-CSRF-Token header. The backend upserts by (household, ring device id),
+ * so repeated refreshes never create duplicate devices. A 409 means the Ring
+ * link is not in a state that can discover (e.g. needs reconnecting); a 401
+ * throws SessionExpiredError.
+ */
+export async function refreshDevices(signal?: AbortSignal): Promise<Device[]> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/devices/refresh", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+    signal,
+  });
+  if (!response.ok) {
+    if (response.status === 409) {
+      throw new Error(
+        "Your Ring connection needs to be reconnected before devices can refresh.",
+      );
+    }
+    throw new Error(`Refresh failed: ${response.status}`);
+  }
+  return (await response.json()) as Device[];
+}
+
 /** True when a device has been removed from the household. */
 export function isRemoved(device: Device): boolean {
   return device.removedAt != null;

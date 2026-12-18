@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import DeviceList from '../components/DeviceList'
-import { PowerType, type Device } from '../api/watchdog'
+import { LinkState, PowerType, type Device } from '../api/watchdog'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -84,6 +84,82 @@ describe('DeviceList (R2/R3)', () => {
     )
 
     expect(await screen.findByText(/no devices yet/i)).toBeInTheDocument()
+  })
+
+  it('does not tell a connected household with no devices to link again', async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(jsonResponse([])) as unknown as typeof fetch
+
+    render(
+      <DeviceList
+        selectedDeviceId={null}
+        onSelect={() => {}}
+        onSessionExpired={() => {}}
+        linkState={LinkState.Claimed}
+      />,
+    )
+
+    // Connected-but-empty copy points at refreshing, never relinking.
+    expect(
+      await screen.findByText(/try refresh devices to pull them from ring/i),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/link a ring account/i)).not.toBeInTheDocument()
+  })
+
+  it('refreshes devices via the button and shows a success count with no duplicates', async () => {
+    // First call: GET /api/devices (empty). Second call: POST /api/devices/refresh
+    // returns the discovered devices.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse([batteryDevice, removedLinePowered]))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+    // The refresh call echoes the CSRF cookie.
+    document.cookie = 'wd_csrf=csrf-xyz'
+
+    render(
+      <DeviceList
+        selectedDeviceId={null}
+        onSelect={() => {}}
+        onSessionExpired={() => {}}
+        linkState={LinkState.Claimed}
+      />,
+    )
+
+    const button = await screen.findByRole('button', { name: /refresh devices/i })
+    fireEvent.click(button)
+
+    // The discovered (non-removed) device renders, and the success note reports
+    // the active count — one device, since the other is marked removed.
+    expect(await screen.findByText('Front Door')).toBeInTheDocument()
+    expect(screen.getByText(/1 device found\./i)).toBeInTheDocument()
+
+    // The POST went to the refresh endpoint with the CSRF header.
+    const [, refreshInit] = fetchMock.mock.calls[1]
+    expect(fetchMock.mock.calls[1][0]).toContain('/api/devices/refresh')
+    expect(refreshInit.method).toBe('POST')
+    expect(refreshInit.headers['X-CSRF-Token']).toBe('csrf-xyz')
+  })
+
+  it('shows an error note when refresh fails', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    render(
+      <DeviceList
+        selectedDeviceId={null}
+        onSelect={() => {}}
+        onSessionExpired={() => {}}
+        linkState={LinkState.Claimed}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /refresh devices/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/reconnect/i)
   })
 
   it('routes to the session-expired handler when the API returns 401', async () => {
