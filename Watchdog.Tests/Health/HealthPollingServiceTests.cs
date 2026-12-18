@@ -191,9 +191,10 @@ public class HealthPollingServiceTests
             linkStore, ring, protector, clock, options, NullLogger<AccountLinkingService>.Instance);
 
         // Claim a link, then discover devices.
-        await linking.HandleTokenExchangeAsync(HouseholdId, "auth-code");
+        await linking.HandleTokenExchangeAsync("auth-code");
         var link = db.RingAccountLinks.Single();
         link.ClaimStatus = ClaimStatus.Claimed;
+        link.HouseholdId = HouseholdId;
         db.SaveChanges();
 
         var discovery = new Watchdog.Core.Discovery.DeviceDiscoveryService(

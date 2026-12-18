@@ -65,12 +65,17 @@ public sealed class AccountLinkingService
 
     /// <summary>
     /// L1–L2. Handles the authorization code Ring POSTed to the Token Exchange
-    /// URL: exchanges it for tokens (within the 60s window), resolves the Ring
-    /// Account ID, and stores the pair ENCRYPTED and UNCLAIMED keyed by account.
-    /// The code is never logged. Returns the stored link's household id.
+    /// URL. Ring sends ONLY the code (no household — the household is unknown until
+    /// a signed-in user claims the link later via the Account Link nonce). We
+    /// exchange the code (within the ~60s window), resolve the Ring Account ID, and
+    /// store the pair ENCRYPTED and UNCLAIMED with no household assigned yet.
+    ///
+    /// Idempotent per Ring account: a repeat exchange for an account that already
+    /// has an UNCLAIMED link replaces that link's tokens in place rather than
+    /// piling up rows; it never touches a CLAIMED link (that stays owned by its
+    /// household). The code is never logged.
     /// </summary>
-    public async Task<Guid> HandleTokenExchangeAsync(
-        Guid householdId, string code, CancellationToken cancellationToken = default)
+    public async Task HandleTokenExchangeAsync(string code, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(code))
         {
@@ -82,18 +87,31 @@ public sealed class AccountLinkingService
         var tokens = await _ring.ExchangeAuthorizationCodeAsync(code, cancellationToken);
         var accountId = await _ring.GetAccountIdAsync(tokens.AccessToken, cancellationToken);
 
+        // Idempotency: reuse an existing UNCLAIMED link for this account instead of
+        // creating a duplicate. A CLAIMED link is left alone (already owned).
+        var existingUnclaimed = (await _store.FindUnclaimedByAccountAsync(accountId, cancellationToken))
+            .FirstOrDefault();
+        if (existingUnclaimed is not null)
+        {
+            ApplyTokens(existingUnclaimed, tokens);
+            existingUnclaimed.UnclaimedCreatedAt = now;
+            existingUnclaimed.TokenVersion += 1;
+            await _store.SaveChangesAsync(cancellationToken);
+            _logger.LogInformation("Refreshed unclaimed Ring token for an account (no new row).");
+            return;
+        }
+
         var link = new RingAccountLink
         {
             Id = Guid.NewGuid(),
-            HouseholdId = householdId,
+            HouseholdId = null,                 // unassigned until claim
             RingAccountId = accountId,
             ClaimStatus = ClaimStatus.Unclaimed,
             UnclaimedCreatedAt = now,
         };
         ApplyTokens(link, tokens);
         await _store.AddLinkAsync(link, cancellationToken);
-        _logger.LogInformation("Stored unclaimed Ring token for household {HouseholdId}", householdId);
-        return householdId;
+        _logger.LogInformation("Stored unclaimed Ring token for a Ring account.");
     }
 
     /// <summary>
@@ -103,7 +121,8 @@ public sealed class AccountLinkingService
     /// account (masked/opaque), never from the browser.
     /// </summary>
     public async Task<ClaimResult> CompleteLinkAsync(
-        string nonce, long timeMs, string accountIdentifier, CancellationToken cancellationToken = default)
+        Guid householdId, string nonce, long timeMs, string accountIdentifier,
+        CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(nonce) || string.IsNullOrWhiteSpace(accountIdentifier))
         {
@@ -131,8 +150,9 @@ public sealed class AccountLinkingService
         }
 
         // Concurrent-claim guard: flip UNCLAIMED -> CLAIMED under optimistic
-        // concurrency. The loser of two concurrent completions gets a conflict and
-        // makes NO second Ring POST.
+        // concurrency and assign the signed-in household. The loser of two
+        // concurrent completions gets a conflict and makes NO second Ring POST.
+        matched.HouseholdId = householdId;   // household assigned only on claim
         matched.ClaimStatus = ClaimStatus.Claimed;
         matched.ClaimNonce = nonce;
         matched.ClaimNonceTimeMs = timeMs;

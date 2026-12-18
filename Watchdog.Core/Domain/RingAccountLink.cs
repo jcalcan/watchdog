@@ -10,7 +10,12 @@ public class RingAccountLink
 {
     public Guid Id { get; set; }
 
-    public Guid HouseholdId { get; set; }
+    /// <summary>
+    /// The household that owns this link. NULL while the token is still unclaimed
+    /// (stored right after the Ring token exchange, before a signed-in Watchdog
+    /// user claims it via the Account Link nonce). Assigned on a successful claim.
+    /// </summary>
+    public Guid? HouseholdId { get; set; }
 
     /// <summary>
     /// Opaque Ring account identifier. Neutral placeholder: the exact field

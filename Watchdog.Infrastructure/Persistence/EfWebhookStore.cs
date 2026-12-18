@@ -65,8 +65,12 @@ public sealed class EfWebhookStore : IWebhookStore
         {
             return null;
         }
+        // Only a CLAIMED, non-unlinked link resolves a household. An unclaimed
+        // link has no household yet, so its events are audited, not actioned.
         var link = await _db.RingAccountLinks
-            .Where(l => l.RingAccountId == ringAccountId && l.UnlinkedAt == null)
+            .Where(l => l.RingAccountId == ringAccountId
+                        && l.UnlinkedAt == null
+                        && l.ClaimStatus == ClaimStatus.Claimed)
             .FirstOrDefaultAsync(cancellationToken);
         return link?.HouseholdId;
     }

@@ -49,25 +49,23 @@ public sealed class RingAuthController : ControllerBase
     [HttpPost("token-exchange")]
     [Consumes("application/x-www-form-urlencoded")]
     public async Task<IActionResult> TokenExchange(
-        [FromForm] string? code, [FromForm] string? household, CancellationToken cancellationToken)
+        [FromForm] string? code, CancellationToken cancellationToken)
     {
+        // Ring's real one-way exchange sends ONLY the authorization code (form-
+        // encoded), no household. The household is unknown until a signed-in user
+        // claims the link later via the Account Link nonce, so we store the token
+        // UNCLAIMED keyed by the Ring account id.
         if (string.IsNullOrWhiteSpace(code))
         {
             return Problem(title: "Missing code", statusCode: StatusCodes.Status400BadRequest);
         }
-        // The household this token belongs to is carried by the Ring integration
-        // context. Until that mapping is wired (L-later), accept an explicit
-        // household form field for the server-to-server exchange.
-        if (!Guid.TryParse(household, out var householdId))
-        {
-            return Problem(title: "Missing household", statusCode: StatusCodes.Status400BadRequest);
-        }
         try
         {
-            await _linking.HandleTokenExchangeAsync(householdId, code, cancellationToken);
+            await _linking.HandleTokenExchangeAsync(code, cancellationToken);
         }
         catch (Exception ex)
         {
+            // Message only, never the code or tokens.
             _logger.LogWarning("Token exchange failed: {Message}", ex.Message);
             return Problem(title: "Token exchange failed", statusCode: StatusCodes.Status400BadRequest);
         }
@@ -95,7 +93,7 @@ public sealed class RingAuthController : ControllerBase
         var accountIdentifier = MaskedIdentifierFor(_current.UserId);
 
         var result = await _linking.CompleteLinkAsync(
-            body.Nonce!, body.TimeMs, accountIdentifier, cancellationToken);
+            _current.HouseholdId, body.Nonce!, body.TimeMs, accountIdentifier, cancellationToken);
 
         return result switch
         {

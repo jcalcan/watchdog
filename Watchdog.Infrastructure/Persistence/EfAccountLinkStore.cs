@@ -26,6 +26,18 @@ public sealed class EfAccountLinkStore : IAccountLinkStore
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<RingAccountLink>> FindUnclaimedByAccountAsync(
+        string ringAccountId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(ringAccountId))
+        {
+            return Array.Empty<RingAccountLink>();
+        }
+        return await _db.RingAccountLinks
+            .Where(l => l.ClaimStatus == ClaimStatus.Unclaimed && l.RingAccountId == ringAccountId)
+            .ToListAsync(cancellationToken);
+    }
+
     public Task<RingAccountLink?> FindLinkByHouseholdAsync(
         Guid householdId, CancellationToken cancellationToken = default) =>
         _db.RingAccountLinks.FirstOrDefaultAsync(l => l.HouseholdId == householdId, cancellationToken);

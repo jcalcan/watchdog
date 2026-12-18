@@ -104,6 +104,26 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
             "The mock Ring client must not be used outside Development. Set Ring:UseLive=true " +
             "and configure RING_API_BASE_URL / RING_AUTH_BASE_URL / RING_CLIENT_ID / RING_CLIENT_SECRET.");
     }
+
+    // Fail closed at STARTUP (not lazily on first call) when live Ring is on
+    // outside Development and any required Ring var is missing. The message names
+    // the missing variables only — never their values.
+    if (useLiveRing && !builder.Environment.IsDevelopment())
+    {
+        var requiredRingVars = new[]
+        {
+            "RING_API_BASE_URL", "RING_AUTH_BASE_URL", "RING_CLIENT_ID",
+            "RING_CLIENT_SECRET", "RING_HMAC_SIGNATURE_KEY",
+        };
+        var missing = requiredRingVars.Where(v => string.IsNullOrWhiteSpace(Config(v))).ToArray();
+        if (missing.Length > 0)
+        {
+            throw new InvalidOperationException(
+                "Ring live mode is on but required configuration is missing: " +
+                string.Join(", ", missing) + ". Set these (values via the host secret store).");
+        }
+    }
+
     builder.Services.AddRingClient(useLiveRing, new RingApiOptions
     {
         BaseUrl = Config("RING_API_BASE_URL"),

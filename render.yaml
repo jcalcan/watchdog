@@ -32,6 +32,10 @@ services:
       # Use the live Ring client in Production (the mock is refused outside Dev).
       - key: Ring__UseLive
         value: "true"
+      # Quiet EF Core's per-poll "Executed DbCommand" SELECT logs (also set in
+      # appsettings.json; declared here so the intent is visible in the blueprint).
+      - key: Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command
+        value: Warning
       # --- Secrets: names only; set real values in the Render dashboard ---
       - key: TOKEN_ENCRYPTION_KEY       # 32-byte Base64 (or 64-hex) at-rest key
         sync: false

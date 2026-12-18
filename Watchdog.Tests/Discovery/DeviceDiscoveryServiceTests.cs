@@ -142,10 +142,15 @@ public class DeviceDiscoveryServiceTests
         var ring = new FakeRingApiClient(clock);
         var (linking, discovery) = BuildServices(db, clock, ring);
 
-        // Token exchange stores an UNCLAIMED link; it must not be able to discover.
+        // An UNCLAIMED link (even one pointed at a household) must not discover.
         db.Households.Add(new Household { Id = HouseholdId, CreatedAt = clock.UtcNow });
         db.SaveChanges();
-        await linking.HandleTokenExchangeAsync(HouseholdId, "auth-code");
+        await linking.HandleTokenExchangeAsync("auth-code");
+        // Point the unclaimed link at the household but leave status Unclaimed, so
+        // the eligibility guard (not the "no link" path) is what rejects it.
+        var unclaimed = db.RingAccountLinks.Single();
+        unclaimed.HouseholdId = HouseholdId;
+        db.SaveChanges();
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => discovery.DiscoverAsync(HouseholdId));
@@ -178,9 +183,10 @@ public class DeviceDiscoveryServiceTests
             db.Households.Add(new Household { Id = HouseholdId, CreatedAt = clock.UtcNow });
             db.SaveChanges();
         }
-        await linking.HandleTokenExchangeAsync(HouseholdId, "auth-code");
+        await linking.HandleTokenExchangeAsync("auth-code");
         var link = db.RingAccountLinks.Single();
         link.ClaimStatus = ClaimStatus.Claimed; // mark claimed so discovery is eligible
+        link.HouseholdId = HouseholdId;         // household assigned on claim
         db.SaveChanges();
     }
 

@@ -63,7 +63,12 @@ public sealed class HealthPollingService
                 continue;
             }
 
-            var devices = await _store.GetDevicesAsync(link.HouseholdId, cancellationToken);
+            // Live links are claimed, so HouseholdId is set; guard defensively.
+            if (link.HouseholdId is null)
+            {
+                continue;
+            }
+            var devices = await _store.GetDevicesAsync(link.HouseholdId.Value, cancellationToken);
             foreach (var device in devices)
             {
                 cancellationToken.ThrowIfCancellationRequested();

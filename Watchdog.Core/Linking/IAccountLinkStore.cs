@@ -20,6 +20,13 @@ public interface IAccountLinkStore
     /// </summary>
     Task<IReadOnlyList<RingAccountLink>> FindAllUnclaimedAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Returns the UNCLAIMED links for a specific Ring account id (status =
+    /// UNCLAIMED only). Used to make token exchange idempotent per account.
+    /// </summary>
+    Task<IReadOnlyList<RingAccountLink>> FindUnclaimedByAccountAsync(
+        string ringAccountId, CancellationToken cancellationToken = default);
+
     /// <summary>Returns the account link for a household, or null if none exists.</summary>
     Task<RingAccountLink?> FindLinkByHouseholdAsync(Guid householdId, CancellationToken cancellationToken = default);
 

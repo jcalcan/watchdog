@@ -361,7 +361,7 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("text")
                         .HasColumnName("encrypted_refresh_token");
 
-                    b.Property<Guid>("HouseholdId")
+                    b.Property<Guid?>("HouseholdId")
                         .HasColumnType("uuid")
                         .HasColumnName("household_id");
 
@@ -768,8 +768,7 @@ namespace Watchdog.Infrastructure.Migrations
                     b.HasOne("Watchdog.Core.Domain.Household", "Household")
                         .WithMany("RingAccountLinks")
                         .HasForeignKey("HouseholdId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("Household");
                 });
