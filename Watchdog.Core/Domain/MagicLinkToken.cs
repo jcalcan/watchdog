@@ -24,4 +24,14 @@ public class MagicLinkToken
 
     /// <summary>Set when the token is redeemed. A non-null value means single-use spent.</summary>
     public DateTimeOffset? ConsumedAt { get; set; }
+
+    /// <summary>
+    /// Optional local return path to send the browser to after a successful
+    /// verify (e.g. "/ring/link?nonce=…&amp;time=…"). Bound to the token at
+    /// request time so the pending Ring Account Link nonce survives opening the
+    /// email in another tab or on another device, where URL/browser state is
+    /// lost. Server-validated to a safe relative path; never an absolute URL.
+    /// Null means redirect to the default dashboard path.
+    /// </summary>
+    public string? ReturnPath { get; set; }
 }

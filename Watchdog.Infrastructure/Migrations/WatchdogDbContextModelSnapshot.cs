@@ -315,6 +315,11 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("expires_at");
 
+                    b.Property<string>("ReturnPath")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("return_path");
+
                     b.Property<string>("TokenHash")
                         .IsRequired()
                         .HasColumnType("text")

@@ -28,7 +28,7 @@ public class DeviceApiEndpointTests
         Assert.Equal(HttpStatusCode.Accepted,
             (await client.PostAsJsonAsync("/auth/request-link", new { email })).StatusCode);
         var token = f.Email.LastTokenFor(email)!;
-        var verify = await client.GetAsync($"/auth/verify?token={Uri.EscapeDataString(token)}");
+        var verify = await client.GetAsync($"/auth/verify?token={Uri.EscapeDataString(token)}&format=json");
         Assert.Equal(HttpStatusCode.OK, verify.StatusCode);
 
         var csrf = ExtractCookie(verify, SessionCookie.CsrfCookieName)!;

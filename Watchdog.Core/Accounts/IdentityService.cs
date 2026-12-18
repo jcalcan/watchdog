@@ -12,7 +12,8 @@ public sealed record SignInResult(
     Guid UserId,
     Guid HouseholdId,
     string? SessionToken,
-    DateTimeOffset SessionExpiresAt)
+    DateTimeOffset SessionExpiresAt,
+    string? ReturnPath = null)
 {
     public static SignInResult Fail() => new(false, Guid.Empty, Guid.Empty, null, default);
 }
@@ -66,7 +67,8 @@ public sealed class IdentityService
     /// <paramref name="buildUrl"/> turns the raw token into the link the user clicks.
     /// </summary>
     public async Task<MagicLinkRequestOutcome> RequestMagicLinkAsync(
-        string rawEmail, Func<string, string> buildUrl, CancellationToken cancellationToken = default)
+        string rawEmail, Func<string, string> buildUrl, CancellationToken cancellationToken = default,
+        string? returnPath = null)
     {
         var email = Normalize(rawEmail);
         var now = _clock.UtcNow;
@@ -87,6 +89,10 @@ public sealed class IdentityService
             CreatedAt = now,
             ExpiresAt = now + MagicLinkLifetime,
             ConsumedAt = null,
+            // Bind the pending return path (e.g. /ring/link?nonce&time) to the
+            // token so it survives opening the email in another tab/device.
+            // Sanitized to a safe app-local path; never stored raw.
+            ReturnPath = SanitizeReturnPath(returnPath),
         };
         await _store.AddMagicLinkAsync(token, cancellationToken);
 
@@ -137,7 +143,44 @@ public sealed class IdentityService
         await _store.TouchLastSignInAsync(user.Id, now, cancellationToken);
 
         var (sessionToken, session) = await CreateSessionAsync(user.Id, household.Id, now, cancellationToken);
-        return new SignInResult(true, user.Id, household.Id, sessionToken, session.ExpiresAt);
+        // Re-sanitize on the way out as defense in depth: the stored value is
+        // already validated, but never trust persisted data to be a safe path.
+        return new SignInResult(
+            true, user.Id, household.Id, sessionToken, session.ExpiresAt,
+            SanitizeReturnPath(token.ReturnPath));
+    }
+
+    /// <summary>
+    /// Returns a SAFE app-local return path, or null. Accepts only a single
+    /// leading slash followed by a non-slash (so "//evil.example" and absolute
+    /// URLs are rejected), with no backslashes or control characters, and caps
+    /// the length. This blocks open-redirect attempts through the return path.
+    /// </summary>
+    public static string? SanitizeReturnPath(string? candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return null;
+        }
+        var value = candidate.Trim();
+        if (value.Length > 512)
+        {
+            return null;
+        }
+        // Must be a relative, app-local path: starts with "/", not "//", and has
+        // no scheme, backslashes, or control characters.
+        if (value[0] != '/' || value.StartsWith("//", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        foreach (var ch in value)
+        {
+            if (ch == '\\' || char.IsControl(ch))
+            {
+                return null;
+            }
+        }
+        return value;
     }
 
     /// <summary>

@@ -22,8 +22,11 @@ public class IdentitySessionTests
     private static async Task<HttpResponseMessage> RequestLinkAsync(HttpClient client, string email) =>
         await client.PostAsJsonAsync("/auth/request-link", new { email });
 
+    // These tests exercise the API/JSON contract of verify, so they ask for JSON
+    // explicitly (?format=json). A real browser navigation omits this and is
+    // redirected instead — covered by MagicLinkBrowserFlowTests.
     private static async Task<HttpResponseMessage> VerifyAsync(HttpClient client, string token) =>
-        await client.GetAsync($"/auth/verify?token={Uri.EscapeDataString(token)}");
+        await client.GetAsync($"/auth/verify?token={Uri.EscapeDataString(token)}&format=json");
 
     [Fact]
     public async Task First_sign_in_creates_user_household_and_owner_membership()
