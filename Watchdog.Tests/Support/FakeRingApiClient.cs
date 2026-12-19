@@ -41,6 +41,9 @@ public sealed class FakeRingApiClient : IRingApiClient
 
         /// <summary>Request timeout (TaskCanceledException) — transient.</summary>
         TransientTimeout,
+
+        /// <summary>HTTP 406 Not Acceptable — configuration/request error.</summary>
+        ConfigurationNotAcceptable,
     }
 
     /// <summary>When true, DiscoverDevicesAsync throws to simulate a failed discovery.</summary>
@@ -102,6 +105,9 @@ public sealed class FakeRingApiClient : IRingApiClient
                     new HttpRequestException("Simulated network failure."),
                 RefreshFailureMode.TransientTimeout =>
                     new TaskCanceledException("Simulated timeout."),
+                RefreshFailureMode.ConfigurationNotAcceptable =>
+                    new Watchdog.Core.Ring.RingApiException(
+                        "Simulated 406.", 406, "not_acceptable", "Accept header not supported"),
                 _ => new Exception("Simulated unexpected failure."),
             };
         }

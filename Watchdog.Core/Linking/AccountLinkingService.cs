@@ -445,6 +445,20 @@ public sealed class AccountLinkingService
             return new NeedsRelinkException(link.Id, ex);
         }
 
+        // Configuration/request error (e.g. 406 Not Acceptable, 415 Unsupported
+        // Media Type): our request is malformed/misconfigured. Blind retries will
+        // not help (NOT transient) and the refresh token is not rejected (NOT
+        // needs_relink). Leave the link untouched and surface a LOUD, distinct
+        // diagnostic — with the safe OAuth error fields — so staging triage is
+        // immediate. The link is NOT downgraded.
+        if (ex is RingApiException { StatusCode: { } code } rae && IsConfigurationError(code))
+        {
+            _logger.LogError(
+                "Ring token refresh CONFIG error (category=config_{Status}, oauth_error={OAuthError}, oauth_error_description={OAuthErrorDescription}); link left healthy, request needs fixing.",
+                code, rae.OAuthError ?? "none", rae.OAuthErrorDescription ?? "none");
+            return new ConfigurationLinkException(link.Id, code, rae.OAuthError, rae.OAuthErrorDescription, ex);
+        }
+
         _logger.LogWarning(
             "Ring token refresh failed (category={Category}); link left healthy for retry.",
             CategoryOf(ex));
@@ -454,11 +468,20 @@ public sealed class AccountLinkingService
     /// <summary>
     /// True only when the exception is a definitive refresh-token rejection:
     /// OAuth returns 400 (invalid_grant) or 401 for a revoked/invalid refresh
-    /// token. Everything else (5xx, 429, network, timeout, unexpected) is treated
-    /// as transient so a healthy link is never downgraded on a blip.
+    /// token. Everything else is classified as configuration or transient so a
+    /// healthy link is never downgraded on a blip or a request bug.
     /// </summary>
     private static bool IsDefinitiveRefreshRejection(Exception ex) =>
         ex is RingApiException { StatusCode: 400 or 401 };
+
+    /// <summary>
+    /// A client-side request/configuration error at the token endpoint: content
+    /// negotiation or media-type problems that a retry cannot fix. 406 is the
+    /// staging symptom; 415 is the sibling. These are NOT transient and NOT a
+    /// refresh-token rejection.
+    /// </summary>
+    private static bool IsConfigurationError(int statusCode) =>
+        statusCode is 406 or 415;
 
     /// <summary>A safe, non-identifying status category for logs.</summary>
     private static string CategoryOf(Exception ex) => ex switch

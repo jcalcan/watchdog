@@ -69,6 +69,14 @@ public sealed class HealthPollingService
                 _logger.LogWarning("Skipping poll: transient Ring/refresh failure.");
                 continue;
             }
+            catch (ConfigurationLinkException)
+            {
+                // Server-side request/config error (e.g. 406): retrying won't help
+                // and the link is NOT downgraded. The service-level log already
+                // captured the safe diagnostics; skip this cycle.
+                _logger.LogWarning("Skipping poll: Ring token request configuration error.");
+                continue;
+            }
 
             // Live links are claimed, so HouseholdId is set; guard defensively.
             if (link.HouseholdId is null)

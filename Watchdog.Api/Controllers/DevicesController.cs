@@ -73,6 +73,12 @@ public sealed class DevicesController : ControllerBase
                 // Temporary Ring/network/refresh blip: the link is still healthy.
                 // Return what we have; the Refresh button retries without relinking.
             }
+            catch (ConfigurationLinkException)
+            {
+                // Server-side request/config error (e.g. 406): the loud log already
+                // captured safe diagnostics. Return what we have so the dashboard
+                // still renders; the link is left healthy.
+            }
         }
 
         return Ok(devices);
@@ -110,6 +116,17 @@ public sealed class DevicesController : ControllerBase
                 title: "Ring is temporarily unavailable",
                 detail: "Could not reach Ring just now. Please try Refresh devices again in a moment.",
                 statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (ConfigurationLinkException)
+        {
+            // A request/configuration bug on our side (e.g. 406 at the token
+            // endpoint). Relinking will NOT help and a retry will NOT help; this is
+            // a server-side fix. Surface a 500 so it is not mistaken for transient
+            // or reconnect; the loud server log carries the safe diagnostics.
+            return Problem(
+                title: "Ring integration misconfigured",
+                detail: "The Ring connection could not be refreshed due to a server configuration issue. Support has been notified.",
+                statusCode: StatusCodes.Status500InternalServerError);
         }
         catch (InvalidOperationException ex)
         {

@@ -326,6 +326,34 @@ public class AccountLinkingServiceTests
     }
 
     [Fact]
+    public async Task Configuration_406_refresh_failure_is_not_transient_and_not_needs_relink()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        SeedHousehold(db);
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock) { AccountId = "acct-1" };
+        var service = Build(db, clock, ring);
+        await service.HandleTokenExchangeAsync("auth-code");
+        var link = db.RingAccountLinks.Single();
+
+        clock.Advance(TimeSpan.FromHours(2)); // expired -> refresh attempted
+        ring.FailRefresh = true;
+        ring.RefreshFailure = FakeRingApiClient.RefreshFailureMode.ConfigurationNotAcceptable;
+
+        // A 406 surfaces as a distinct ConfigurationLinkException (NOT transient,
+        // NOT needs_relink) carrying the safe OAuth diagnostics.
+        var ex = await Assert.ThrowsAsync<ConfigurationLinkException>(
+            () => service.EnsureValidAccessTokenAsync(link.Id));
+        Assert.Equal(406, ex.StatusCode);
+        Assert.Equal("not_acceptable", ex.OAuthError);
+        Assert.Equal("Accept header not supported", ex.OAuthErrorDescription);
+
+        await using var reread = NewContext(connection);
+        Assert.False(reread.RingAccountLinks.Single(l => l.Id == link.Id).NeedsRelink); // link left healthy
+    }
+
+    [Fact]
     public async Task Definitive_401_refresh_rejection_marks_needs_relink()
     {
         var (connection, db) = SqliteDbContextFactory.Create();
