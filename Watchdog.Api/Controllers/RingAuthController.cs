@@ -148,7 +148,7 @@ public sealed class RingAuthController : ControllerBase
     {
         try
         {
-            var count = await _discovery.DiscoverAsync(householdId, cancellationToken);
+            var count = await _discovery.DiscoverAsync(householdId, allowRecovery: false, cancellationToken);
             _logger.LogInformation("Discovery after claim found {Count} devices.", count);
         }
         catch (Exception ex)

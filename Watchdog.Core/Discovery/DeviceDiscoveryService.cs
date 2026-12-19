@@ -47,12 +47,13 @@ public sealed class DeviceDiscoveryService
     /// removals. Returns the number of devices seen in this run. Throws if the
     /// household has no eligible (claimed, linked, non-needs_relink) link.
     /// </summary>
-    public async Task<int> DiscoverAsync(Guid householdId, CancellationToken cancellationToken = default)
+    public async Task<int> DiscoverAsync(
+        Guid householdId, bool allowRecovery = false, CancellationToken cancellationToken = default)
     {
         var link = await _links.FindLinkByHouseholdAsync(householdId, cancellationToken)
             ?? throw new InvalidOperationException($"Household {householdId} has no linked Ring account.");
 
-        // D1 eligibility: only a claimed, active, non-needs_relink link can discover.
+        // D1 eligibility: only a claimed, active link can discover.
         if (link.ClaimStatus != ClaimStatus.Claimed)
         {
             throw new InvalidOperationException("Account link is not claimed; cannot discover.");
@@ -61,14 +62,19 @@ public sealed class DeviceDiscoveryService
         {
             throw new InvalidOperationException("Account link has been unlinked; cannot discover.");
         }
-        if (link.NeedsRelink)
+        // needs_relink normally blocks discovery. On an EXPLICIT user action
+        // (allowRecovery), try to recover first: if the stored refresh token still
+        // works, the flag is cleared and discovery proceeds without relinking.
+        if (link.NeedsRelink && !allowRecovery)
         {
             throw new NeedsRelinkException(link.Id);
         }
 
-        // Fetch with a single reactive refresh on a Ring 401 (L7 serialized path
-        // provides the access token; EnsureValidAccessTokenAsync handles refresh).
-        var discovered = await FetchWithRefreshAsync(link.Id, cancellationToken);
+        _logger.LogInformation("Device discovery started.");
+
+        // Obtain a valid access token, refreshing (and recovering if asked) as
+        // needed, then fetch devices with one reactive refresh on a 401.
+        var discovered = await FetchWithRefreshAsync(link.Id, allowRecovery, cancellationToken);
 
         var existing = await _devices.GetByHouseholdAsync(householdId, cancellationToken);
         var byRingId = existing.ToDictionary(d => d.RingDeviceId, StringComparer.Ordinal);
@@ -116,28 +122,43 @@ public sealed class DeviceDiscoveryService
         }
 
         await _devices.SaveChangesAsync(cancellationToken);
-        _logger.LogInformation(
-            "Discovered {Count} devices for household {HouseholdId}", discovered.Count, householdId);
+        // Log COUNT only — no device ids, names, or household identifiers.
+        _logger.LogInformation("Device discovery completed (device_count={Count}).", discovered.Count);
         return discovered.Count;
     }
 
     private async Task<IReadOnlyList<RingDeviceDto>> FetchWithRefreshAsync(
-        Guid linkId, CancellationToken cancellationToken)
+        Guid linkId, bool allowRecovery, CancellationToken cancellationToken)
     {
-        var accessToken = await _linking.EnsureValidAccessTokenAsync(linkId, cancellationToken);
+        // Obtain a valid access token first. If the stored one is expired this
+        // refreshes it with the stored refresh token (the overnight case). A
+        // transient refresh failure throws TransientLinkException and leaves the
+        // link healthy; a definitive rejection throws NeedsRelinkException. When
+        // recovery is allowed, a needs_relink link is refreshed in place and the
+        // flag cleared if the refresh token is still usable.
+        var accessToken = allowRecovery
+            ? await _linking.RecoverAndRefreshAsync(linkId, cancellationToken)
+            : await _linking.EnsureValidAccessTokenAsync(linkId, cancellationToken);
         try
         {
-            return await _ring.DiscoverDevicesAsync(accessToken, cancellationToken);
+            var devices = await _ring.DiscoverDevicesAsync(accessToken, cancellationToken);
+            _logger.LogInformation("Ring devices call ok (status=200).");
+            return devices;
         }
         catch (RingApiException ex) when (ex.StatusCode == 401)
         {
-            // Reactive refresh ONCE, then one retry. EnsureValidAccessTokenAsync
-            // force-refreshes by marking the token stale is not available here, so
-            // we call it again; if the token was already refreshed it returns the
-            // current one. A second 401 propagates.
-            _logger.LogInformation("Discovery got 401; refreshing once and retrying.");
+            // Reactive refresh ONCE on a 401, then retry. A second 401 propagates.
+            _logger.LogInformation("Ring devices call unauthorized (status=401); refreshing token once.");
             var refreshed = await _linking.ForceRefreshAccessTokenAsync(linkId, cancellationToken);
-            return await _ring.DiscoverDevicesAsync(refreshed, cancellationToken);
+            var devices = await _ring.DiscoverDevicesAsync(refreshed, cancellationToken);
+            _logger.LogInformation("Ring devices call ok after refresh (status=200).");
+            return devices;
+        }
+        catch (RingApiException ex)
+        {
+            // Non-401 Ring failure on the devices call: log a safe status category.
+            _logger.LogWarning("Ring devices call failed (status={Status}).", ex.StatusCode);
+            throw;
         }
     }
 }

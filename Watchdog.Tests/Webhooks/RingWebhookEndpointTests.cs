@@ -383,6 +383,35 @@ public class RingWebhookEndpointTests
     }
 
     [Fact]
+    public async Task Motion_for_a_discovered_device_creates_an_alert_not_audit_only()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        // The device exists because discovery ran (seeded here): motion for it must
+        // be device-scoped and create an alert — NOT fall through to audit-only.
+        await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId, "Backdoor");
+
+        var body = Envelope("motion_detected", "evt-motion-discovered", device: MotionDeviceRingId);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var (event_, alerts, outboxPending) = await factory.WithDbAsync(async db => (
+            await db.WebhookEvents.SingleAsync(e => e.ProviderEventId == "evt-motion-discovered"),
+            await db.Alerts.CountAsync(),
+            await db.WebhookOutbox.CountAsync(o => o.ProcessedAt == null)));
+
+        Assert.NotNull(event_.DeviceId);   // bound to the discovered device (device-scoped)
+        Assert.Equal(1, alerts);           // an alert, not audit-only
+        Assert.Equal(0, outboxPending);    // side effect applied
+
+        // Contrast: the SAME event for a NOT-discovered device is audit-only (no alert).
+        var foreign = Envelope("motion_detected", "evt-motion-undiscovered", device: "not-discovered-device");
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(foreign))).StatusCode);
+        await factory.DrainOutboxAsync();
+        Assert.Equal(1, await factory.WithDbAsync(db => db.Alerts.CountAsync())); // still just the one
+    }
+
+    [Fact]
     public async Task App_integration_added_lifecycle_payload_parses_and_audits_200()
     {
         using var factory = new WebhookTestFactory();

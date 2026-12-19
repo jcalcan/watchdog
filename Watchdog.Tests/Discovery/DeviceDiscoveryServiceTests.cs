@@ -50,6 +50,88 @@ public class DeviceDiscoveryServiceTests
     }
 
     [Fact]
+    public async Task Expired_access_token_refreshes_then_discovery_populates_devices()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        ring.Devices = new()
+        {
+            new("dev-backdoor", "Backdoor", "camera", PowerType.LinePowered),
+            new("dev-indoor", "Indoor cam", "camera", PowerType.LinePowered),
+        };
+        var (linking, discovery) = BuildServices(db, clock, ring);
+        await LinkAsync(db, linking, clock);
+
+        // Overnight: the stored access token is now expired (FakeRing expiry is +1h).
+        clock.Advance(TimeSpan.FromHours(10));
+
+        var count = await discovery.DiscoverAsync(HouseholdId);
+
+        // Discovery refreshed the token (once) before calling Ring, then populated.
+        Assert.Equal(1, ring.RefreshCalls);
+        Assert.Equal(2, count);
+
+        await using var reread = NewContext(connection);
+        var devices = reread.Devices.Where(d => d.HouseholdId == HouseholdId && d.RemovedAt == null).ToList();
+        Assert.Equal(2, devices.Count);
+        Assert.Contains(devices, d => d.RingDeviceId == "dev-backdoor");
+        Assert.Contains(devices, d => d.RingDeviceId == "dev-indoor");
+
+        // The link stays healthy; expiry alone never marks needs_relink.
+        Assert.False(reread.RingAccountLinks.Single().NeedsRelink);
+    }
+
+    [Fact]
+    public async Task Transient_refresh_failure_during_discovery_leaves_link_healthy()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        var (linking, discovery) = BuildServices(db, clock, ring);
+        await LinkAsync(db, linking, clock);
+
+        clock.Advance(TimeSpan.FromHours(10)); // token expired -> refresh attempted
+        ring.FailRefresh = true;
+        ring.RefreshFailure = FakeRingApiClient.RefreshFailureMode.TransientServerError;
+
+        await Assert.ThrowsAsync<TransientLinkException>(() => discovery.DiscoverAsync(HouseholdId));
+
+        await using var reread = NewContext(connection);
+        Assert.False(reread.RingAccountLinks.Single().NeedsRelink); // NOT downgraded
+    }
+
+    [Fact]
+    public async Task Recovery_refresh_discovers_without_relinking_when_token_still_usable()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        ring.Devices = new() { new("dev-backdoor", "Backdoor", "camera", PowerType.LinePowered) };
+        var (linking, discovery) = BuildServices(db, clock, ring);
+        await LinkAsync(db, linking, clock);
+
+        // A link wrongly left needs_relink, but the refresh token still works.
+        var link = db.RingAccountLinks.Single();
+        link.NeedsRelink = true;
+        db.SaveChanges();
+
+        // Without recovery, discovery refuses.
+        await Assert.ThrowsAsync<NeedsRelinkException>(() => discovery.DiscoverAsync(HouseholdId));
+
+        // The explicit Refresh path (allowRecovery) recovers and populates devices.
+        var count = await discovery.DiscoverAsync(HouseholdId, allowRecovery: true);
+        Assert.Equal(1, count);
+
+        await using var reread = NewContext(connection);
+        Assert.False(reread.RingAccountLinks.Single().NeedsRelink);
+        Assert.Equal(1, reread.Devices.Count(d => d.HouseholdId == HouseholdId && d.RemovedAt == null));
+    }
+
+    [Fact]
     public async Task Rename_updates_name_in_place()
     {
         var (connection, db) = SqliteDbContextFactory.Create();

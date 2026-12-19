@@ -53,7 +53,8 @@ public sealed class DevicesController : ControllerBase
         {
             try
             {
-                var count = await _discovery.DiscoverAsync(_current.HouseholdId, cancellationToken);
+                var count = await _discovery.DiscoverAsync(
+                    _current.HouseholdId, allowRecovery: false, cancellationToken);
                 _logger.LogInformation("Dashboard auto-discovery found {Count} devices.", count);
                 devices = await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken);
             }
@@ -66,6 +67,11 @@ public sealed class DevicesController : ControllerBase
             catch (NeedsRelinkException)
             {
                 // Relink required: leave the list empty; link-status drives the UI.
+            }
+            catch (TransientLinkException)
+            {
+                // Temporary Ring/network/refresh blip: the link is still healthy.
+                // Return what we have; the Refresh button retries without relinking.
             }
         }
 
@@ -82,7 +88,11 @@ public sealed class DevicesController : ControllerBase
     {
         try
         {
-            var count = await _discovery.DiscoverAsync(_current.HouseholdId, cancellationToken);
+            // Manual refresh is an explicit user action, so allow recovery: a link
+            // that was wrongly left needs_relink is refreshed in place if its
+            // refresh token still works, with no relinking required.
+            var count = await _discovery.DiscoverAsync(
+                _current.HouseholdId, allowRecovery: true, cancellationToken);
             _logger.LogInformation("Manual refresh discovered {Count} devices.", count);
         }
         catch (NeedsRelinkException)
@@ -91,6 +101,15 @@ public sealed class DevicesController : ControllerBase
                 title: "Reconnect your Ring account",
                 detail: "Your Ring connection needs to be renewed before devices can refresh.",
                 statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (TransientLinkException)
+        {
+            // Temporary Ring/network/refresh failure; the link is still healthy and
+            // does NOT need relinking. Ask the client to retry shortly.
+            return Problem(
+                title: "Ring is temporarily unavailable",
+                detail: "Could not reach Ring just now. Please try Refresh devices again in a moment.",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
         }
         catch (InvalidOperationException ex)
         {
