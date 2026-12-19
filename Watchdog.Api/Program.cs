@@ -130,6 +130,10 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
         AuthBaseUrl = Config("RING_AUTH_BASE_URL"),
         ClientId = Config("RING_CLIENT_ID"),
         ClientSecret = Config("RING_CLIENT_SECRET"),
+        // Required by Ring's WAF on every request (error_handling.md). Optional in
+        // config: the client falls back to safe defaults if unset.
+        UserAgent = Config("RING_USER_AGENT"),
+        HardwareId = Config("RING_HARDWARE_ID"),
     });
 
     // OAuth linking options from env/config (base URL + client id + app base URL).

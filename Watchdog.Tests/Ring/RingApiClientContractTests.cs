@@ -150,6 +150,147 @@ public class RingApiClientContractTests
     }
 
     [Fact]
+    public async Task Refresh_sends_required_user_agent_and_hardware_id_headers()
+    {
+        // Ring cite: error_handling.md "Required HTTP Headers" + api_reference.md
+        // Authentication Endpoints — every request to oauth.ring.com must carry
+        // User-Agent and Hardware_Id, or the WAF returns 406 Not Acceptable. This
+        // is the real cause of the staging 406 (empty OAuth body).
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK,
+            """{"access_token":"a","refresh_token":"r","expires_in":14400,"scope":"s","token_type":"Bearer"}""",
+            null));
+        var client = Build(handler);
+
+        await client.RefreshTokenAsync("rt-old");
+
+        var req = handler.Requests.Single();
+        Assert.True(req.Headers.Contains("User-Agent"));
+        Assert.True(req.Headers.Contains("Hardware_Id"));
+        Assert.False(string.IsNullOrWhiteSpace(req.Headers.GetValues("User-Agent").Single()));
+        Assert.False(string.IsNullOrWhiteSpace(req.Headers.GetValues("Hardware_Id").Single()));
+    }
+
+    [Fact]
+    public async Task Authorization_code_exchange_sends_required_user_agent_and_hardware_id_headers()
+    {
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK,
+            """{"access_token":"a","refresh_token":"r","expires_in":14400,"scope":"s","token_type":"Bearer"}""",
+            null));
+        var client = Build(handler);
+
+        await client.ExchangeAuthorizationCodeAsync("auth-code-xyz");
+
+        var req = handler.Requests.Single();
+        Assert.True(req.Headers.Contains("User-Agent"));
+        Assert.True(req.Headers.Contains("Hardware_Id"));
+    }
+
+    [Fact]
+    public async Task Configured_user_agent_and_hardware_id_are_used_verbatim()
+    {
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK,
+            """{"access_token":"a","refresh_token":"r","expires_in":14400,"scope":"s"}""", null));
+        var http = new HttpClient(handler);
+        var options = new RingApiOptions
+        {
+            BaseUrl = Api,
+            AuthBaseUrl = Auth,
+            ClientId = "test-client-id",
+            ClientSecret = "test-client-secret",
+            UserAgent = "Watchdog/9.9",
+            HardwareId = "11111111-2222-4333-8444-555566667777",
+        };
+        var client = new RingApiClient(http, options, NullLogger<RingApiClient>.Instance);
+
+        await client.RefreshTokenAsync("rt-old");
+
+        var req = handler.Requests.Single();
+        Assert.Equal("Watchdog/9.9", req.Headers.GetValues("User-Agent").Single());
+        Assert.Equal("11111111-2222-4333-8444-555566667777", req.Headers.GetValues("Hardware_Id").Single());
+    }
+
+    [Fact]
+    public async Task Device_discovery_also_sends_required_headers()
+    {
+        // The WAF requirement covers api.amazonvision.com too — the devices call
+        // must carry the headers or it would 406 even after a successful refresh.
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK, """{"data":[]}""", null));
+        var client = Build(handler);
+
+        await client.DiscoverDevicesAsync("at-123");
+
+        var req = handler.Requests.Single();
+        Assert.True(req.Headers.Contains("User-Agent"));
+        Assert.True(req.Headers.Contains("Hardware_Id"));
+        Assert.Equal("Bearer at-123", req.Headers.Authorization?.ToString());
+    }
+
+    [Fact]
+    public async Task Refresh_round_trips_the_stored_refresh_token_field_identity()
+    {
+        // Exchange yields a refresh token; the NEXT refresh must send exactly that
+        // value — proving the mapping access_token->AccessToken,
+        // refresh_token->RefreshToken has no swap/truncation. Placeholder values.
+        const string issuedRefresh = "refresh-token-ROUNDTRIP-abc.def+ghi/jkl=";
+        var exchangeHandler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK,
+            $$"""{"access_token":"access-RT","refresh_token":"{{issuedRefresh}}","expires_in":14400,"scope":"s"}""",
+            null));
+        var exchanged = await Build(exchangeHandler).ExchangeAuthorizationCodeAsync("code-1");
+
+        // The DTO carried the refresh token field verbatim.
+        Assert.Equal(issuedRefresh, exchanged.RefreshToken);
+        Assert.Equal("access-RT", exchanged.AccessToken);
+
+        // Feeding that stored refresh token into a refresh sends it unchanged,
+        // encoded exactly once in the form body.
+        var refreshHandler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK,
+            """{"access_token":"a2","refresh_token":"r2","expires_in":14400,"scope":"s"}""", null));
+        await Build(refreshHandler).RefreshTokenAsync(exchanged.RefreshToken);
+
+        var body = refreshHandler.RequestBodies.Single()!;
+        var pairs = body.Split('&')
+            .Select(p => p.Split('=', 2))
+            .ToDictionary(kv => kv[0], kv => Uri.UnescapeDataString(kv[1]));
+
+        Assert.Equal("refresh_token", pairs["grant_type"]);                 // correct grant spelling
+        Assert.Equal(issuedRefresh, pairs["refresh_token"]);                // exact value, decoded once
+        Assert.DoesNotContain("code", pairs.Keys);                          // not the auth code
+        Assert.DoesNotContain("nonce", pairs.Keys);                         // not a nonce
+        Assert.Equal(1, body.Split('&').Count(p => p.StartsWith("refresh_token="))); // no duplicate field
+        // A '+' in the token is encoded (not left as a literal space) exactly once.
+        Assert.Contains("refresh_token=refresh-token-ROUNDTRIP-abc.def%2Bghi", body);
+    }
+
+    [Fact]
+    public async Task Refresh_form_encodes_special_characters_in_client_secret_once()
+    {
+        // A client secret with +, /, = must be percent-encoded exactly once and
+        // round-trip to the original value (no double-encoding, no JSON).
+        const string trickySecret = "sec+ret/with=chars";
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK,
+            """{"access_token":"a","refresh_token":"r","expires_in":14400,"scope":"s"}""", null));
+        var http = new HttpClient(handler);
+        var options = new RingApiOptions
+        {
+            BaseUrl = Api,
+            AuthBaseUrl = Auth,
+            ClientId = "client-id",
+            ClientSecret = trickySecret,
+        };
+        var client = new RingApiClient(http, options, NullLogger<RingApiClient>.Instance);
+
+        await client.RefreshTokenAsync("rt-old");
+
+        var body = handler.RequestBodies.Single()!;
+        var secretPair = body.Split('&').Single(p => p.StartsWith("client_secret="));
+        var decodedOnce = Uri.UnescapeDataString(secretPair.Substring("client_secret=".Length));
+        Assert.Equal(trickySecret, decodedOnce);           // decodes exactly once to the original
+        Assert.DoesNotContain("sec+ret", body);            // '+' was encoded, not left literal
+        Assert.Equal("application/x-www-form-urlencoded",
+            handler.Requests.Single().Content!.Headers.ContentType!.MediaType); // form, not JSON
+    }
+
+    [Fact]
     public async Task Token_406_with_non_json_body_carries_no_oauth_fields()
     {
         // A 406 can return an HTML/text body: the parser must not throw, and the

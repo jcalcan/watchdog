@@ -25,9 +25,17 @@ public sealed class RingApiClient : IRingApiClient
 {
     private const int MaxRetries = 3;
 
+    // Safe defaults so the REQUIRED Ring headers are never silently absent (a
+    // missing User-Agent / Hardware_Id triggers a 406 from Ring's WAF). The
+    // Hardware_Id default is a fixed, non-identifying UUID; override via config.
+    private const string DefaultUserAgent = "WatchdogForRing/1.0";
+    private const string DefaultHardwareId = "00000000-0000-4000-8000-watchdogring";
+
     private readonly HttpClient _httpClient;
     private readonly RingApiOptions _options;
     private readonly ILogger<RingApiClient> _logger;
+    private readonly string _userAgent;
+    private readonly string _hardwareId;
 
     public RingApiClient(HttpClient httpClient, RingApiOptions options, ILogger<RingApiClient> logger)
     {
@@ -53,6 +61,23 @@ public sealed class RingApiClient : IRingApiClient
         {
             _httpClient.Timeout = TimeSpan.FromSeconds(30);
         }
+
+        _userAgent = string.IsNullOrWhiteSpace(_options.UserAgent) ? DefaultUserAgent : _options.UserAgent!;
+        _hardwareId = string.IsNullOrWhiteSpace(_options.HardwareId) ? DefaultHardwareId : _options.HardwareId!;
+    }
+
+    /// <summary>
+    /// Adds the headers Ring REQUIRES on every request to api.amazonvision.com and
+    /// oauth.ring.com: <c>User-Agent</c> and <c>Hardware_Id</c>. Missing either one
+    /// makes Ring's WAF return 406 Not Acceptable (error_handling.md). Applied to
+    /// the token endpoint and every Bearer request alike.
+    /// </summary>
+    private void AddRequiredRingHeaders(HttpRequestMessage request)
+    {
+        // User-Agent is validated; use TryAddWithoutValidation to allow any
+        // configured product string. Hardware_Id is a custom header.
+        request.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+        request.Headers.TryAddWithoutValidation("Hardware_Id", _hardwareId);
     }
 
     // Ring cite: access_tokens.md, app-deployment.md §5.3 — POST {auth}/oauth/token,
@@ -296,6 +321,10 @@ public sealed class RingApiClient : IRingApiClient
         for (var attempt = 0; ; attempt++)
         {
             using var request = build();
+            // Every Ring request (token endpoint and Bearer API calls) must carry
+            // the required headers, or Ring's WAF returns 406. Applied centrally
+            // here so no call site can omit them.
+            AddRequiredRingHeaders(request);
             var response = await _httpClient.SendAsync(request, cancellationToken);
             var retryable = response.StatusCode == (HttpStatusCode)429
                 || (int)response.StatusCode >= 500;
@@ -330,12 +359,14 @@ public sealed class RingApiClient : IRingApiClient
 
     /// <summary>
     /// Error handling for the OAuth token endpoint. On a non-2xx, reads ONLY the
-    /// standard OAuth <c>error</c> / <c>error_description</c> fields from the body
-    /// (RFC 6749 §5.2) and attaches them to the exception for safe diagnostics.
-    /// The raw body is never logged or carried; a non-JSON or oversized body is
-    /// ignored. Tokens, secrets, the request body, and account ids are never read.
+    /// standard OAuth <c>error</c> / <c>error_description</c> fields from a JSON
+    /// body (RFC 6749 §5.2) and attaches them to the exception. For a non-JSON
+    /// failure (e.g. a 406 WAF block with an HTML/empty body) it logs SAFE
+    /// structural diagnostics only — HTTP status, response Content-Type, body
+    /// length, and the sanitized top-level JSON field NAMES — never any field
+    /// value, token, secret, request body, or account id.
     /// </summary>
-    private static async Task EnsureTokenSuccessAsync(
+    private async Task EnsureTokenSuccessAsync(
         HttpResponseMessage response, CancellationToken cancellationToken)
     {
         if (response.IsSuccessStatusCode)
@@ -343,19 +374,25 @@ public sealed class RingApiClient : IRingApiClient
             return;
         }
         var status = (int)response.StatusCode;
+        var contentType = response.Content.Headers.ContentType?.MediaType ?? "none";
 
         string? oauthError = null;
         string? oauthErrorDescription = null;
+        var bodyLength = 0;
+        string fieldNames = "none";
         try
         {
             // Cap the read so a hostile/huge body cannot be slurped into memory.
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            if (!string.IsNullOrWhiteSpace(body) && body.Length <= 8192)
+            bodyLength = body?.Length ?? 0;
+            if (!string.IsNullOrWhiteSpace(body) && body!.Length <= 8192)
             {
                 using var doc = JsonDocument.Parse(body);
                 var root = doc.RootElement;
                 if (root.ValueKind == JsonValueKind.Object)
                 {
+                    // Safe to log: the top-level KEY names only (not their values).
+                    fieldNames = string.Join(",", root.EnumerateObject().Select(p => p.Name));
                     if (root.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String)
                     {
                         oauthError = e.GetString();
@@ -369,8 +406,14 @@ public sealed class RingApiClient : IRingApiClient
         }
         catch (JsonException)
         {
-            // Non-JSON error body (e.g. a 406 HTML page): no safe fields to extract.
+            // Non-JSON error body (e.g. a 406 HTML WAF page): no JSON fields.
+            fieldNames = "non_json";
         }
+
+        // Structural diagnostics only — no values, tokens, secrets, or payloads.
+        _logger.LogWarning(
+            "Ring token call failed: status={Status}, content_type={ContentType}, body_length={BodyLength}, top_level_fields={Fields}, oauth_error={OAuthError}",
+            status, contentType, bodyLength, fieldNames, oauthError ?? "none");
 
         if (status == 401)
         {
@@ -398,4 +441,20 @@ public sealed class RingApiOptions
     public string? AuthBaseUrl { get; set; }
     public string? ClientId { get; set; }
     public string? ClientSecret { get; set; }
+
+    /// <summary>
+    /// Value for the REQUIRED <c>User-Agent</c> header on every Ring request
+    /// (api.amazonvision.com AND oauth.ring.com). Ring's WAF returns 406 Not
+    /// Acceptable when it is absent (error_handling.md "Required HTTP Headers").
+    /// Format <c>AppName/version</c>. Null/empty falls back to a safe default.
+    /// </summary>
+    public string? UserAgent { get; set; }
+
+    /// <summary>
+    /// Value for the REQUIRED <c>Hardware_Id</c> header on every Ring request.
+    /// Ring documents it as a UUID identifying the user/device combination; the
+    /// WAF requires the header to be present. Null/empty falls back to a stable
+    /// default so the header is never silently dropped.
+    /// </summary>
+    public string? HardwareId { get; set; }
 }
