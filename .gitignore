@@ -1,0 +1,26 @@
+# Ignore everything under .kiro/settings/ EXCEPT the MCP server config,
+# which is shared project config and contains no secrets. Re-include the
+# directory, ignore its contents, then un-ignore the one tracked file.
+.kiro/settings/*
+!.kiro/settings/mcp.json
+
+# macOS
+.DS_Store
+
+# Local secrets — never commit. .env.example (names only) stays tracked.
+.env
+.env.local
+.tmp_pgpw
+
+# .NET build artifacts
+bin/
+obj/
+*.user
+
+# Local writable toolchain dirs (sandbox env)
+.dotnet-home/
+.nuget-pkgs/
+.tmp/
+.dotnet-tools/
+
+# Client build output and deps are ignored by client/.gitignore

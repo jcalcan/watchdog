@@ -1,0 +1,336 @@
+// Typed client for the Watchdog API.
+//
+// SKILL RULE: the React client NEVER calls Ring directly and NEVER sees Ring
+// tokens or secrets. It only talks to the Watchdog backend, which is the single
+// server-to-server integration point with Ring. Every type here mirrors the
+// backend dashboard DTOs, rendered as camelCase JSON by ASP.NET Core's default
+// serializer.
+//
+// All requests send cookies with `credentials: 'include'` so the session
+// cookie (and the wd_csrf cookie) travel with every call. Mutating auth calls
+// additionally echo the wd_csrf cookie in an X-CSRF-Token header.
+
+// Base URL of the Watchdog API. Comes from a Vite env var so staging/prod can
+// point at the real host; defaults to the local dev backend.
+const API_BASE_URL: string =
+  import.meta.env.VITE_API_BASE_URL ?? "http://localhost:5000";
+
+/**
+ * Thrown when any data call returns 401. Callers at the screen level catch this
+ * specifically and route the user back to the sign-in screen with a
+ * "your session expired" message.
+ */
+export class SessionExpiredError extends Error {
+  constructor(message = "Your session expired. Please sign in again.") {
+    super(message);
+    this.name = "SessionExpiredError";
+  }
+}
+
+/** True when an error is (or wraps) a 401 session-expiry. */
+export function isSessionExpired(error: unknown): boolean {
+  return error instanceof SessionExpiredError;
+}
+
+/**
+ * How a device is powered. Mirrors Watchdog.Core.Domain.PowerType, which the
+ * API serializes as its integer value (no string enum converter is registered
+ * server-side). Modelled as a const object + union rather than a TS `enum`
+ * because tsconfig sets `erasableSyntaxOnly`, which forbids runtime enums.
+ */
+export const PowerType = {
+  Unknown: 0,
+  Battery: 1,
+  LinePowered: 2,
+} as const;
+
+export type PowerType = (typeof PowerType)[keyof typeof PowerType];
+
+/** Human-readable label for a {@link PowerType} value. */
+export function powerTypeLabel(powerType: PowerType): string {
+  switch (powerType) {
+    case PowerType.Battery:
+      return "Battery";
+    case PowerType.LinePowered:
+      return "Line-powered";
+    default:
+      return "Unknown";
+  }
+}
+
+/**
+ * A device as shown in the dashboard list. Mirrors the API's DeviceView record.
+ * `removedAt` is set when the device has been removed from the household; the
+ * backend does not yet guarantee the field, so a missing/undefined value is
+ * treated as "not removed".
+ */
+export interface Device {
+  id: string;
+  ringDeviceId: string;
+  name: string;
+  kind: string | null;
+  powerType: PowerType;
+  /** null when the device's online state has never been observed. */
+  lastOnlineState: boolean | null;
+  lastSeenAt: string | null;
+  /** Latest polled/observed battery %; null when the device reports no battery. */
+  latestBatteryPercent: number | null;
+  /** ISO timestamp when the device was removed; null/undefined means present. */
+  removedAt?: string | null;
+  /** Latest signal strength as text (e.g. "good"); null when no sample exists. */
+  latestSignalStrength?: string | null;
+  /** ISO timestamp of the newest health sample; null when none exists. */
+  latestSampledAt?: string | null;
+}
+
+/** Latest signal reading for a device, or null when none is available. */
+export interface SignalReading {
+  sampledAt: string;
+  value: number;
+}
+
+/** History series for one device, as returned by the /history endpoint. */
+export interface DeviceHistory {
+  battery: { sampledAt: string; batteryPercent: number }[];
+  online: { sampledAt: string; online: boolean }[];
+  signal: { sampledAt: string; value: number }[];
+}
+
+/** The four link states the Link screen can render. */
+export const LinkState = {
+  Unlinked: "unlinked",
+  Awaiting: "awaiting",
+  Claimed: "claimed",
+  NeedsRelink: "needs_relink",
+} as const;
+
+export type LinkState = (typeof LinkState)[keyof typeof LinkState];
+
+/** Result of GET /auth/me when signed in. */
+export interface Me {
+  userId: string;
+  householdId: string;
+}
+
+/** Reads the value of a cookie by name from document.cookie, or null. */
+function readCookie(name: string): string | null {
+  const match = document.cookie
+    .split("; ")
+    .find((row) => row.startsWith(`${name}=`));
+  return match ? decodeURIComponent(match.slice(name.length + 1)) : null;
+}
+
+/**
+ * Core fetch wrapper. Always sends cookies. Maps 401 to SessionExpiredError so
+ * every screen can treat an expired session uniformly. Other non-2xx responses
+ * throw a generic Error with the status.
+ */
+async function request(
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    credentials: "include",
+    ...init,
+    headers: {
+      Accept: "application/json",
+      ...(init.headers ?? {}),
+    },
+  });
+  if (response.status === 401) {
+    throw new SessionExpiredError();
+  }
+  return response;
+}
+
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await request(path, { signal });
+  if (!response.ok) {
+    throw new Error(
+      `Request to ${path} failed: ${response.status} ${response.statusText}`,
+    );
+  }
+  return (await response.json()) as T;
+}
+
+// --- Auth -----------------------------------------------------------------
+
+/**
+ * POST /auth/request-link — ask the backend to email a magic link. The backend
+ * always returns 202 and never reveals whether the account exists, so callers
+ * must show a neutral confirmation regardless of the response.
+ */
+export async function requestMagicLink(
+  email: string,
+  returnPath?: string,
+): Promise<void> {
+  // returnPath (e.g. "/ring/link?nonce=…&time=…") is bound to the magic-link
+  // token server-side and re-sanitized there, so the pending Ring link resumes
+  // after the user clicks the email in any tab or device. Omitted when absent.
+  await request("/auth/request-link", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(returnPath ? { email, returnPath } : { email }),
+  });
+  // Intentionally ignore the response body/status detail: the UX is neutral.
+}
+
+/** GET /auth/me — resolves to the session identity, or null when not signed in. */
+export async function fetchMe(signal?: AbortSignal): Promise<Me | null> {
+  try {
+    return await getJson<Me>("/auth/me", signal);
+  } catch (error) {
+    if (isSessionExpired(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * POST /auth/signout — ends the session. Sends the CSRF header echoing the
+ * wd_csrf cookie, as the backend requires for mutating auth calls.
+ */
+export async function signOut(): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/auth/signout", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (!response.ok) {
+    throw new Error(`Sign out failed: ${response.status}`);
+  }
+}
+
+// --- Ring link ------------------------------------------------------------
+
+/**
+ * The household's Ring link status. Carries only the state and safe timestamps;
+ * the backend never returns the Ring account id, tokens, nonce, or secrets.
+ */
+export interface LinkStatus {
+  state: LinkState;
+  linkedAt: string | null;
+  unlinkedAt: string | null;
+}
+
+/** GET /api/ring/link-status — the household's current link state. */
+export function fetchLinkStatus(signal?: AbortSignal): Promise<LinkStatus> {
+  return getJson<LinkStatus>("/api/ring/link-status", signal);
+}
+
+/** Result of completing the Ring account link. */
+export type CompleteLinkResult = "linked" | "expired" | "failed";
+
+/**
+ * POST /auth/ring/complete — claim the pending Ring link for the signed-in
+ * household. Sends { nonce, timeMs } as JSON with the CSRF header (mutating,
+ * session-scoped). The nonce is NEVER logged. 400 "Link expired" maps to
+ * "expired"; any other non-OK maps to "failed"; a 401 throws SessionExpiredError.
+ */
+export async function completeRingLink(
+  nonce: string,
+  timeMs: number,
+): Promise<CompleteLinkResult> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/auth/ring/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify({ nonce, timeMs }),
+  });
+  if (response.status === 401) {
+    throw new SessionExpiredError();
+  }
+  if (response.ok) {
+    return "linked";
+  }
+  if (response.status === 400) {
+    // The backend returns 400 with an "expired" title for a stale nonce window;
+    // treat any 400 here as an expired/invalid link (no body is inspected so the
+    // nonce is never surfaced).
+    return "expired";
+  }
+  return "failed";
+}
+
+/**
+ * POST /auth/ring/unlink — disconnect the linked Ring account. Mutating, so it
+ * sends the X-CSRF-Token header echoing the wd_csrf cookie.
+ */
+export async function unlinkRing(): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/auth/ring/unlink", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (!response.ok) {
+    throw new Error(`Unlink failed: ${response.status}`);
+  }
+}
+
+// --- Devices --------------------------------------------------------------
+
+/** GET /api/devices — the household's devices with online state and battery. */
+export function fetchDevices(signal?: AbortSignal): Promise<Device[]> {
+  return getJson<Device[]>("/api/devices", signal);
+}
+
+/**
+ * POST /api/devices/refresh — re-run Ring device discovery for the household and
+ * return the current device list. Mutating, so it echoes the wd_csrf cookie in
+ * the X-CSRF-Token header. The backend upserts by (household, ring device id),
+ * so repeated refreshes never create duplicate devices. A 409 means the Ring
+ * link is not in a state that can discover (e.g. needs reconnecting); a 401
+ * throws SessionExpiredError.
+ */
+export async function refreshDevices(signal?: AbortSignal): Promise<Device[]> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/devices/refresh", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+    signal,
+  });
+  if (!response.ok) {
+    if (response.status === 409) {
+      throw new Error(
+        "Your Ring connection needs to be reconnected before devices can refresh.",
+      );
+    }
+    if (response.status === 503) {
+      // Transient Ring/network/refresh failure; the link is still healthy, so
+      // this is a "try again", never a reconnect prompt.
+      throw new Error(
+        "Ring is temporarily unavailable. Please try Refresh devices again in a moment.",
+      );
+    }
+    throw new Error(`Refresh failed: ${response.status}`);
+  }
+  return (await response.json()) as Device[];
+}
+
+/** True when a device has been removed from the household. */
+export function isRemoved(device: Device): boolean {
+  return device.removedAt != null;
+}
+
+/**
+ * GET /api/devices/{id}/history?from&to — battery, online and signal series for
+ * one device. `from`/`to` are optional ISO timestamps; when omitted the backend
+ * applies its default window. Battery series already excludes null readings
+ * server-side. A 400 (invalid range) or 404 (unknown device) surfaces as an
+ * Error; a 401 surfaces as SessionExpiredError.
+ */
+export function fetchDeviceHistory(
+  deviceId: string,
+  range?: { from?: string; to?: string },
+  signal?: AbortSignal,
+): Promise<DeviceHistory> {
+  const params = new URLSearchParams();
+  if (range?.from) params.set("from", range.from);
+  if (range?.to) params.set("to", range.to);
+  const query = params.toString();
+  const path = `/api/devices/${encodeURIComponent(deviceId)}/history${
+    query ? `?${query}` : ""
+  }`;
+  return getJson<DeviceHistory>(path, signal);
+}
