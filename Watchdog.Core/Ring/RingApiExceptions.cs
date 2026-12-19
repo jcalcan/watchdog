@@ -9,8 +9,31 @@ public class RingApiException : Exception
 {
     public int? StatusCode { get; }
 
+    /// <summary>
+    /// The OAuth <c>error</c> code from a token-endpoint error body (e.g.
+    /// <c>invalid_grant</c>, <c>invalid_request</c>), when present. SAFE to log:
+    /// it is a short machine code, never a token, secret, or payload. Null if the
+    /// response had no parseable OAuth error.
+    /// </summary>
+    public string? OAuthError { get; }
+
+    /// <summary>
+    /// The OAuth <c>error_description</c> from a token-endpoint error body, when
+    /// present. Human-readable and safe to log; never carries tokens or secrets.
+    /// </summary>
+    public string? OAuthErrorDescription { get; }
+
     public RingApiException(string message, int? statusCode = null) : base(message)
         => StatusCode = statusCode;
+
+    public RingApiException(
+        string message, int? statusCode, string? oauthError, string? oauthErrorDescription)
+        : base(message)
+    {
+        StatusCode = statusCode;
+        OAuthError = oauthError;
+        OAuthErrorDescription = oauthErrorDescription;
+    }
 }
 
 /// <summary>

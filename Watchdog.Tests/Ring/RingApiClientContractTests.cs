@@ -74,6 +74,97 @@ public class RingApiClientContractTests
     }
 
     [Fact]
+    public async Task Refresh_request_matches_documented_contract_exactly()
+    {
+        // Ring cite: refresh_tokens.md — POST {auth}/oauth/token,
+        // Content-Type: application/x-www-form-urlencoded, body carries grant_type=
+        // refresh_token & refresh_token & client_id & client_secret (client auth in
+        // the BODY, not HTTP Basic); the response is JSON so we send Accept:
+        // application/json.
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK,
+            """{"access_token":"at-new","refresh_token":"rt-rotated","expires_in":14400,"scope":"ava.v1:read","token_type":"Bearer"}""",
+            null));
+        var client = Build(handler);
+
+        await client.RefreshTokenAsync("rt-old");
+
+        var req = handler.Requests.Single();
+        Assert.Equal(HttpMethod.Post, req.Method);                                   // method
+        Assert.Equal($"{Auth}/oauth/token", req.RequestUri!.ToString());             // URL
+        Assert.Equal("application/x-www-form-urlencoded",                            // content type
+            req.Content!.Headers.ContentType!.MediaType);
+        // Accept: application/json — the documented fix for the staging 406.
+        Assert.Contains(req.Headers.Accept, h => h.MediaType == "application/json");
+        Assert.Null(req.Headers.Authorization);                                      // NOT HTTP Basic
+
+        var body = handler.RequestBodies.Single()!;
+        Assert.Contains("grant_type=refresh_token", body);
+        Assert.Contains("refresh_token=rt-old", body);
+        Assert.Contains("client_id=test-client-id", body);                           // client auth in body
+        Assert.Contains("client_secret=test-client-secret", body);
+    }
+
+    [Fact]
+    public async Task Refresh_and_authorization_code_exchange_send_identical_request_shape()
+    {
+        // The two token calls must be byte-for-byte equivalent except for the
+        // grant-specific fields, so a 406 can never affect only one of them.
+        var okJson =
+            """{"access_token":"a","refresh_token":"r","expires_in":14400,"scope":"s","token_type":"Bearer"}""";
+
+        var exchangeHandler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK, okJson, null));
+        await Build(exchangeHandler).ExchangeAuthorizationCodeAsync("auth-code-xyz");
+        var exchangeReq = exchangeHandler.Requests.Single();
+
+        var refreshHandler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK, okJson, null));
+        await Build(refreshHandler).RefreshTokenAsync("rt-old");
+        var refreshReq = refreshHandler.Requests.Single();
+
+        Assert.Equal(exchangeReq.Method, refreshReq.Method);
+        Assert.Equal(exchangeReq.RequestUri, refreshReq.RequestUri);
+        Assert.Equal(
+            exchangeReq.Content!.Headers.ContentType!.MediaType,
+            refreshReq.Content!.Headers.ContentType!.MediaType);
+        Assert.Equal(
+            exchangeReq.Headers.Accept.ToString(),
+            refreshReq.Headers.Accept.ToString());
+    }
+
+    [Fact]
+    public async Task Token_406_surfaces_safe_oauth_error_diagnostics_without_leaking()
+    {
+        // The staging symptom: the token endpoint returns 406 with an OAuth error
+        // body. We capture only error / error_description, never tokens or body.
+        var handler = new FakeHttpMessageHandler(_ => ((HttpStatusCode)406,
+            """{"error":"not_acceptable","error_description":"Accept header not supported"}""",
+            null));
+        var client = Build(handler);
+
+        var ex = await Assert.ThrowsAsync<RingApiException>(() => client.RefreshTokenAsync("rt-secret"));
+
+        Assert.Equal(406, ex.StatusCode);
+        Assert.Equal("not_acceptable", ex.OAuthError);
+        Assert.Equal("Accept header not supported", ex.OAuthErrorDescription);
+        Assert.DoesNotContain("rt-secret", ex.Message);               // no refresh token
+        Assert.DoesNotContain("test-client-secret", ex.Message);      // no client secret
+    }
+
+    [Fact]
+    public async Task Token_406_with_non_json_body_carries_no_oauth_fields()
+    {
+        // A 406 can return an HTML/text body: the parser must not throw, and the
+        // exception simply has no OAuth fields (status still 406).
+        var handler = new FakeHttpMessageHandler(_ => ((HttpStatusCode)406,
+            "<html><body>Not Acceptable</body></html>", null));
+        var client = Build(handler);
+
+        var ex = await Assert.ThrowsAsync<RingApiException>(() => client.RefreshTokenAsync("rt-old"));
+        Assert.Equal(406, ex.StatusCode);
+        Assert.Null(ex.OAuthError);
+        Assert.Null(ex.OAuthErrorDescription);
+    }
+
+    [Fact]
     public async Task LA2_users_me_sends_bearer_and_parses_account_id()
     {
         var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK,

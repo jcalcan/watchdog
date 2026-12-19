@@ -91,9 +91,22 @@ public sealed class RingApiClient : IRingApiClient
     {
         var url = Combine(_options.AuthBaseUrl!, "/oauth/token");
         using var response = await SendWithRetryAsync(
-            () => new HttpRequestMessage(HttpMethod.Post, url) { Content = new FormUrlEncodedContent(form) },
+            () =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new FormUrlEncodedContent(form),
+                };
+                // The token endpoint returns JSON (refresh_tokens.md / access_tokens.md
+                // response examples). Ask for it explicitly so content negotiation
+                // never 406s on a server/platform default Accept value. Both the
+                // authorization-code exchange and the refresh send the identical
+                // request, so they cannot diverge.
+                req.Headers.Accept.ParseAdd("application/json");
+                return req;
+            },
             cancellationToken);
-        EnsureSuccess(response, "token");
+        await EnsureTokenSuccessAsync(response, cancellationToken);
 
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         var root = doc.RootElement;
@@ -313,6 +326,62 @@ public sealed class RingApiClient : IRingApiClient
             throw new RingUnauthorizedException($"Ring {what} call returned 401.");
         }
         throw new RingApiException($"Ring {what} call failed with HTTP {status}.", status);
+    }
+
+    /// <summary>
+    /// Error handling for the OAuth token endpoint. On a non-2xx, reads ONLY the
+    /// standard OAuth <c>error</c> / <c>error_description</c> fields from the body
+    /// (RFC 6749 §5.2) and attaches them to the exception for safe diagnostics.
+    /// The raw body is never logged or carried; a non-JSON or oversized body is
+    /// ignored. Tokens, secrets, the request body, and account ids are never read.
+    /// </summary>
+    private static async Task EnsureTokenSuccessAsync(
+        HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+        var status = (int)response.StatusCode;
+
+        string? oauthError = null;
+        string? oauthErrorDescription = null;
+        try
+        {
+            // Cap the read so a hostile/huge body cannot be slurped into memory.
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!string.IsNullOrWhiteSpace(body) && body.Length <= 8192)
+            {
+                using var doc = JsonDocument.Parse(body);
+                var root = doc.RootElement;
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    if (root.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String)
+                    {
+                        oauthError = e.GetString();
+                    }
+                    if (root.TryGetProperty("error_description", out var d) && d.ValueKind == JsonValueKind.String)
+                    {
+                        oauthErrorDescription = d.GetString();
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // Non-JSON error body (e.g. a 406 HTML page): no safe fields to extract.
+        }
+
+        if (status == 401)
+        {
+            // 401 at the token endpoint means the refresh token / client auth was
+            // rejected; carry any safe OAuth fields for the caller's diagnostics.
+            throw new RingUnauthorizedException(
+                $"Ring token call returned 401 (oauth_error={oauthError ?? "none"}).");
+        }
+        throw new RingApiException(
+            $"Ring token call failed with HTTP {status} (oauth_error={oauthError ?? "none"}).",
+            status, oauthError, oauthErrorDescription);
     }
 
     private static string Combine(string baseUrl, string path) => $"{baseUrl.TrimEnd('/')}{path}";
