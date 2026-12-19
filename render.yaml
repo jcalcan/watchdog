@@ -49,6 +49,10 @@ services:
         sync: false
       - key: RING_AUTH_BASE_URL         # e.g. the Ring OAuth token base
         sync: false
+      - key: RING_USER_AGENT            # WAF-required User-Agent (406 if missing); e.g. Watchdog/1.0
+        sync: false
+      - key: RING_HARDWARE_ID           # WAF-required Hardware_Id UUID (406 if missing)
+        sync: false
       - key: APP_BASE_URL               # public https URL of this service
         sync: false
       # --- Email provider: Amazon SES (names only; set values in the dashboard) ---

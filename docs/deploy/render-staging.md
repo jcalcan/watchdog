@@ -26,6 +26,13 @@ here creates Ring credentials or makes live Ring calls.
    - `RING_CLIENT_ID`, `RING_CLIENT_SECRET`, `RING_HMAC_SIGNATURE_KEY` — from the
      Ring Developer Portal (do NOT create these as part of this task).
    - `RING_API_BASE_URL`, `RING_AUTH_BASE_URL` — the Ring API / OAuth bases.
+   - `RING_USER_AGENT`, `RING_HARDWARE_ID` — **required by Ring's WAF on every
+     request** (a missing `User-Agent`/`Hardware_Id` returns 406 Not Acceptable;
+     see `error_handling.md`). Optional in config (the app falls back to safe
+     defaults), but set them to your `AppName/version` and a stable UUID so the
+     WAF sees stable, identifiable traffic. If 406 persists even with these set,
+     the cause is a datacenter/cloud egress IP block — open a Ring support ticket
+     with the static egress IP (not fixable in code).
    - `APP_BASE_URL` — the public `https://watchdog-staging-….onrender.com` URL
      (set after the service gets its URL; redeploy to apply).
    - Email (Amazon SES): `EMAIL_PROVIDER=ses`, `AWS_REGION=us-east-1`,
@@ -57,6 +64,7 @@ here creates Ring credentials or makes live Ring calls.
 | `RING_CLIENT_ID` / `RING_CLIENT_SECRET`       | Ring OAuth client creds                 | **yes**           |
 | `RING_HMAC_SIGNATURE_KEY`                     | webhook + nonce HMAC key                | **yes**           |
 | `RING_API_BASE_URL` / `RING_AUTH_BASE_URL`    | Ring API / OAuth bases                  | yes               |
+| `RING_USER_AGENT` / `RING_HARDWARE_ID`        | WAF-required headers (406 if missing)   | no (safe default) |
 | `APP_BASE_URL`                                | public HTTPS URL of this service        | yes               |
 | `EMAIL_PROVIDER`                              | `ses`                                   | no                |
 | `AWS_REGION`                                  | SES region (read by the AWS SDK)        | no                |
