@@ -296,6 +296,13 @@ export async function refreshDevices(signal?: AbortSignal): Promise<Device[]> {
         "Your Ring connection needs to be reconnected before devices can refresh.",
       );
     }
+    if (response.status === 503) {
+      // Transient Ring/network/refresh failure; the link is still healthy, so
+      // this is a "try again", never a reconnect prompt.
+      throw new Error(
+        "Ring is temporarily unavailable. Please try Refresh devices again in a moment.",
+      );
+    }
     throw new Error(`Refresh failed: ${response.status}`);
   }
   return (await response.json()) as Device[];

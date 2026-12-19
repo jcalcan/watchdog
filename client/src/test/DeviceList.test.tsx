@@ -162,6 +162,28 @@ describe('DeviceList (R2/R3)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/reconnect/i)
   })
 
+  it('shows a try-again (not reconnect) note when refresh is temporarily unavailable', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    render(
+      <DeviceList
+        selectedDeviceId={null}
+        onSelect={() => {}}
+        onSessionExpired={() => {}}
+        linkState={LinkState.Claimed}
+      />,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /refresh devices/i }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/temporarily unavailable/i)
+    expect(alert).not.toHaveTextContent(/reconnect/i)
+  })
+
   it('routes to the session-expired handler when the API returns 401', async () => {
     globalThis.fetch = vi
       .fn()
