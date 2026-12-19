@@ -17,6 +17,32 @@ public sealed class FakeRingApiClient : IRingApiClient
     /// <summary>When true, RefreshTokenAsync throws to simulate a refresh failure.</summary>
     public bool FailRefresh { get; set; }
 
+    /// <summary>
+    /// How RefreshTokenAsync fails when <see cref="FailRefresh"/> is true.
+    ///   - Definitive (400/401): the refresh token is invalid/revoked.
+    ///   - Transient 5xx / network / timeout: Ring blip; must NOT mark needs_relink.
+    /// Defaults to a transient 5xx so a bare FailRefresh no longer looks definitive.
+    /// </summary>
+    public RefreshFailureMode RefreshFailure { get; set; } = RefreshFailureMode.TransientServerError;
+
+    public enum RefreshFailureMode
+    {
+        /// <summary>OAuth 400 invalid_grant — definitive rejection.</summary>
+        DefinitiveInvalidGrant,
+
+        /// <summary>OAuth 401 — definitive rejection.</summary>
+        DefinitiveUnauthorized,
+
+        /// <summary>Ring 5xx — transient.</summary>
+        TransientServerError,
+
+        /// <summary>Network error (HttpRequestException) — transient.</summary>
+        TransientNetwork,
+
+        /// <summary>Request timeout (TaskCanceledException) — transient.</summary>
+        TransientTimeout,
+    }
+
     /// <summary>When true, DiscoverDevicesAsync throws to simulate a failed discovery.</summary>
     public bool FailDiscovery { get; set; }
 
@@ -55,14 +81,33 @@ public sealed class FakeRingApiClient : IRingApiClient
         return Task.CompletedTask;
     }
 
+    /// <summary>Counts refresh attempts so tests can assert concurrent callers refresh once.</summary>
+    public int RefreshCalls { get; private set; }
+
     public Task<RingTokenResult> RefreshTokenAsync(
         string refreshToken, CancellationToken cancellationToken = default)
     {
+        RefreshCalls++;
         if (FailRefresh)
         {
-            throw new InvalidOperationException("Simulated refresh failure.");
+            throw RefreshFailure switch
+            {
+                RefreshFailureMode.DefinitiveInvalidGrant =>
+                    new Watchdog.Core.Ring.RingApiException("Simulated invalid_grant.", 400),
+                RefreshFailureMode.DefinitiveUnauthorized =>
+                    new Watchdog.Core.Ring.RingUnauthorizedException("Simulated 401."),
+                RefreshFailureMode.TransientServerError =>
+                    new Watchdog.Core.Ring.RingApiException("Simulated Ring 5xx.", 503),
+                RefreshFailureMode.TransientNetwork =>
+                    new HttpRequestException("Simulated network failure."),
+                RefreshFailureMode.TransientTimeout =>
+                    new TaskCanceledException("Simulated timeout."),
+                _ => new Exception("Simulated unexpected failure."),
+            };
         }
-        return Task.FromResult(new RingTokenResult("access-refreshed", refreshToken, _clock.UtcNow.AddHours(1), "scope-a"));
+        // Rotate: issue a NEW refresh token so tests can prove rotation persists.
+        return Task.FromResult(new RingTokenResult(
+            "access-refreshed", refreshToken + "-rotated", _clock.UtcNow.AddHours(1), "scope-a"));
     }
 
     public Task<IReadOnlyList<RingDeviceDto>> DiscoverDevicesAsync(

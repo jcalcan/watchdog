@@ -239,6 +239,8 @@ public class AccountLinkingServiceTests
 
         clock.Advance(TimeSpan.FromHours(2)); // past expiry -> refresh attempted
         ring.FailRefresh = true;
+        // A DEFINITIVE rejection (invalid_grant) is what marks needs_relink.
+        ring.RefreshFailure = FakeRingApiClient.RefreshFailureMode.DefinitiveInvalidGrant;
 
         var ex = await Assert.ThrowsAsync<NeedsRelinkException>(
             () => service.EnsureValidAccessTokenAsync(link.Id));
@@ -268,6 +270,132 @@ public class AccountLinkingServiceTests
         await using var reread = NewContext(connection);
         var updated = reread.RingAccountLinks.Single(l => l.Id == link.Id);
         Assert.True(updated.TokenVersion > beforeVersion); // version bumped on rotation
+    }
+
+    [Fact]
+    public async Task Rotated_refresh_token_is_persisted_encrypted()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        SeedHousehold(db);
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock) { AccountId = "acct-1" };
+        var service = Build(db, clock, ring);
+        await service.HandleTokenExchangeAsync("auth-code");
+        var link = db.RingAccountLinks.Single();
+
+        clock.Advance(TimeSpan.FromHours(2));
+        await service.EnsureValidAccessTokenAsync(link.Id);
+
+        // The NEW refresh token (rotated by Ring) is stored encrypted — not the
+        // old one, and never in plaintext.
+        await using var reread = NewContext(connection);
+        var stored = reread.RingAccountLinks.Single(l => l.Id == link.Id);
+        var protector = TestTokenProtector.Create();
+        var storedRefresh = protector.Unprotect(stored.EncryptedRefreshToken);
+        Assert.EndsWith("-rotated", storedRefresh);                       // rotated value
+        Assert.NotEqual(storedRefresh, stored.EncryptedRefreshToken);     // stored ciphertext != plaintext
+    }
+
+    [Theory]
+    [InlineData(FakeRingApiClient.RefreshFailureMode.TransientServerError)]
+    [InlineData(FakeRingApiClient.RefreshFailureMode.TransientNetwork)]
+    [InlineData(FakeRingApiClient.RefreshFailureMode.TransientTimeout)]
+    public async Task Transient_refresh_failure_does_not_mark_needs_relink(
+        FakeRingApiClient.RefreshFailureMode mode)
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        SeedHousehold(db);
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock) { AccountId = "acct-1" };
+        var service = Build(db, clock, ring);
+        await service.HandleTokenExchangeAsync("auth-code");
+        var link = db.RingAccountLinks.Single();
+
+        clock.Advance(TimeSpan.FromHours(2));
+        ring.FailRefresh = true;
+        ring.RefreshFailure = mode;
+
+        // A transient failure surfaces as TransientLinkException, NOT NeedsRelink.
+        await Assert.ThrowsAsync<TransientLinkException>(
+            () => service.EnsureValidAccessTokenAsync(link.Id));
+
+        await using var reread = NewContext(connection);
+        Assert.False(reread.RingAccountLinks.Single(l => l.Id == link.Id).NeedsRelink);
+    }
+
+    [Fact]
+    public async Task Definitive_401_refresh_rejection_marks_needs_relink()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        SeedHousehold(db);
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock) { AccountId = "acct-1" };
+        var service = Build(db, clock, ring);
+        await service.HandleTokenExchangeAsync("auth-code");
+        var link = db.RingAccountLinks.Single();
+
+        clock.Advance(TimeSpan.FromHours(2));
+        ring.FailRefresh = true;
+        ring.RefreshFailure = FakeRingApiClient.RefreshFailureMode.DefinitiveUnauthorized;
+
+        await Assert.ThrowsAsync<NeedsRelinkException>(
+            () => service.EnsureValidAccessTokenAsync(link.Id));
+
+        await using var reread = NewContext(connection);
+        Assert.True(reread.RingAccountLinks.Single(l => l.Id == link.Id).NeedsRelink);
+    }
+
+    [Fact]
+    public async Task Incorrectly_marked_link_recovers_on_explicit_refresh()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        SeedHousehold(db);
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock) { AccountId = "acct-1" };
+        var service = Build(db, clock, ring);
+        await service.HandleTokenExchangeAsync("auth-code");
+        var link = db.RingAccountLinks.Single();
+
+        // Simulate a link that was WRONGLY marked needs_relink (e.g. by an earlier
+        // transient blip) while the refresh token is still perfectly usable.
+        link.NeedsRelink = true;
+        db.SaveChanges();
+
+        // An explicit recovery refresh succeeds and clears needs_relink; Ring did
+        // NOT reject the refresh token, so no relinking is required.
+        var token = await service.RecoverAndRefreshAsync(link.Id);
+        Assert.Equal("access-refreshed", token);
+
+        await using var reread = NewContext(connection);
+        Assert.False(reread.RingAccountLinks.Single(l => l.Id == link.Id).NeedsRelink);
+    }
+
+    [Fact]
+    public async Task Recovery_keeps_needs_relink_when_refresh_is_definitively_rejected()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        SeedHousehold(db);
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock) { AccountId = "acct-1" };
+        var service = Build(db, clock, ring);
+        await service.HandleTokenExchangeAsync("auth-code");
+        var link = db.RingAccountLinks.Single();
+        link.NeedsRelink = true;
+        db.SaveChanges();
+
+        ring.FailRefresh = true;
+        ring.RefreshFailure = FakeRingApiClient.RefreshFailureMode.DefinitiveInvalidGrant;
+
+        // The refresh token really is dead: recovery keeps needs_relink and throws.
+        await Assert.ThrowsAsync<NeedsRelinkException>(() => service.RecoverAndRefreshAsync(link.Id));
+
+        await using var reread = NewContext(connection);
+        Assert.True(reread.RingAccountLinks.Single(l => l.Id == link.Id).NeedsRelink);
     }
 
     private static void SeedHousehold(WatchdogDbContext db)

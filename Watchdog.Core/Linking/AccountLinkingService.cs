@@ -215,7 +215,7 @@ public sealed class AccountLinkingService
         }
         catch (Exception ex)
         {
-            await MarkNeedsRelinkAsync(link, cancellationToken);
+            await MarkNeedsRelinkAsync(link, "refresh_token_undecryptable", cancellationToken);
             throw new NeedsRelinkException(link.Id, ex);
         }
 
@@ -226,8 +226,10 @@ public sealed class AccountLinkingService
         }
         catch (Exception ex) when (ex is not NeedsRelinkException)
         {
-            await MarkNeedsRelinkAsync(link, cancellationToken);
-            throw new NeedsRelinkException(link.Id, ex);
+            // Only a DEFINITIVE refresh rejection (the refresh token itself is
+            // invalid/revoked) marks needs_relink. A transient Ring/network error
+            // leaves the link healthy so a later attempt can recover.
+            throw await HandleRefreshFailureAsync(link, ex, cancellationToken);
         }
 
         ApplyTokens(link, tokens);
@@ -235,7 +237,7 @@ public sealed class AccountLinkingService
         try
         {
             await _store.SaveChangesAsync(cancellationToken);
-            _logger.LogInformation("Refreshed Ring access token for link {LinkId}", link.Id);
+            _logger.LogInformation("Ring access token refreshed (proactive, pre-expiry).");
             return tokens.AccessToken;
         }
         catch (ConcurrencyConflictException)
@@ -273,7 +275,7 @@ public sealed class AccountLinkingService
         }
         catch (Exception ex)
         {
-            await MarkNeedsRelinkAsync(link, cancellationToken);
+            await MarkNeedsRelinkAsync(link, "refresh_token_undecryptable", cancellationToken);
             throw new NeedsRelinkException(link.Id, ex);
         }
 
@@ -284,8 +286,7 @@ public sealed class AccountLinkingService
         }
         catch (Exception ex) when (ex is not NeedsRelinkException)
         {
-            await MarkNeedsRelinkAsync(link, cancellationToken);
-            throw new NeedsRelinkException(link.Id, ex);
+            throw await HandleRefreshFailureAsync(link, ex, cancellationToken);
         }
 
         ApplyTokens(link, tokens);
@@ -293,6 +294,75 @@ public sealed class AccountLinkingService
         try
         {
             await _store.SaveChangesAsync(cancellationToken);
+            _logger.LogInformation("Ring access token refreshed (reactive, after 401).");
+            return tokens.AccessToken;
+        }
+        catch (ConcurrencyConflictException)
+        {
+            var fresh = await _store.FindLinkByIdAsync(linkId, cancellationToken);
+            if (fresh is not null && !fresh.NeedsRelink && fresh.UnlinkedAt is null)
+            {
+                return _protector.Unprotect(fresh.EncryptedAccessToken);
+            }
+            throw new NeedsRelinkException(linkId);
+        }
+    }
+
+    /// <summary>
+    /// Recovery path for a link that was marked needs_relink (e.g. by an earlier
+    /// transient failure, before the definitive/transient distinction existed, or
+    /// a single bad blip). On an EXPLICIT user action, attempt a refresh with the
+    /// stored refresh token even though needs_relink is set:
+    ///   - success: the refresh token is still usable, so clear needs_relink,
+    ///     rotate + persist the tokens, and return the new access token;
+    ///   - definitive rejection (400/401): keep needs_relink and throw
+    ///     NeedsRelinkException (the user really must re-link);
+    ///   - transient failure: leave needs_relink untouched and throw
+    ///     TransientLinkException so the caller can retry.
+    /// Unlinked links cannot recover.
+    /// </summary>
+    public async Task<string> RecoverAndRefreshAsync(Guid linkId, CancellationToken cancellationToken = default)
+    {
+        var link = await _store.FindLinkByIdAsync(linkId, cancellationToken)
+            ?? throw new InvalidOperationException($"No account link {linkId}.");
+        if (link.UnlinkedAt is not null)
+        {
+            throw new InvalidOperationException("Account link has been unlinked.");
+        }
+
+        string refreshToken;
+        try
+        {
+            refreshToken = _protector.Unprotect(link.EncryptedRefreshToken);
+        }
+        catch (Exception ex)
+        {
+            // Stored refresh token is unusable: this is genuinely unrecoverable.
+            await MarkNeedsRelinkAsync(link, "refresh_token_undecryptable", cancellationToken);
+            throw new NeedsRelinkException(link.Id, ex);
+        }
+
+        RingTokenResult tokens;
+        try
+        {
+            tokens = await _ring.RefreshTokenAsync(refreshToken, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not NeedsRelinkException)
+        {
+            throw await HandleRefreshFailureAsync(link, ex, cancellationToken);
+        }
+
+        ApplyTokens(link, tokens);
+        var wasNeedsRelink = link.NeedsRelink;
+        link.NeedsRelink = false; // the refresh token worked -> link is healthy again
+        link.TokenVersion += 1;
+        try
+        {
+            await _store.SaveChangesAsync(cancellationToken);
+            if (wasNeedsRelink)
+            {
+                _logger.LogInformation("Ring link recovered on explicit refresh; needs_relink cleared.");
+            }
             return tokens.AccessToken;
         }
         catch (ConcurrencyConflictException)
@@ -358,7 +428,51 @@ public sealed class AccountLinkingService
         return Convert.ToBase64String(mac).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
 
-    private async Task MarkNeedsRelinkAsync(RingAccountLink link, CancellationToken cancellationToken)
+    /// <summary>
+    /// Decides how a refresh failure is handled, and returns the exception to
+    /// throw. A DEFINITIVE rejection (the refresh token itself is invalid/revoked:
+    /// OAuth 400 invalid_grant or 401) marks needs_relink. A TRANSIENT failure
+    /// (Ring 5xx, 429, network error, timeout) leaves the link healthy and surfaces
+    /// a <see cref="TransientLinkException"/> so the caller can retry later. Logs a
+    /// safe status CATEGORY only — never tokens, payloads, account/device ids.
+    /// </summary>
+    private async Task<Exception> HandleRefreshFailureAsync(
+        RingAccountLink link, Exception ex, CancellationToken cancellationToken)
+    {
+        if (IsDefinitiveRefreshRejection(ex))
+        {
+            await MarkNeedsRelinkAsync(link, "definitive_rejection", cancellationToken);
+            return new NeedsRelinkException(link.Id, ex);
+        }
+
+        _logger.LogWarning(
+            "Ring token refresh failed (category={Category}); link left healthy for retry.",
+            CategoryOf(ex));
+        return new TransientLinkException(link.Id, "Ring token refresh failed transiently.", ex);
+    }
+
+    /// <summary>
+    /// True only when the exception is a definitive refresh-token rejection:
+    /// OAuth returns 400 (invalid_grant) or 401 for a revoked/invalid refresh
+    /// token. Everything else (5xx, 429, network, timeout, unexpected) is treated
+    /// as transient so a healthy link is never downgraded on a blip.
+    /// </summary>
+    private static bool IsDefinitiveRefreshRejection(Exception ex) =>
+        ex is RingApiException { StatusCode: 400 or 401 };
+
+    /// <summary>A safe, non-identifying status category for logs.</summary>
+    private static string CategoryOf(Exception ex) => ex switch
+    {
+        RingApiException { StatusCode: 429 } => "rate_limited",
+        RingApiException { StatusCode: >= 500 } => "ring_5xx",
+        RingApiException { StatusCode: { } s } => $"ring_{s}",
+        TaskCanceledException or OperationCanceledException => "timeout",
+        HttpRequestException => "network",
+        _ => "unexpected",
+    };
+
+    private async Task MarkNeedsRelinkAsync(
+        RingAccountLink link, string reason, CancellationToken cancellationToken)
     {
         link.NeedsRelink = true;
         try
@@ -369,7 +483,7 @@ public sealed class AccountLinkingService
         {
             // Another writer touched the row; needs_relink intent still recorded by them or retried later.
         }
-        _logger.LogWarning("Token refresh failed for link {LinkId}; marked needs_relink", link.Id);
+        _logger.LogWarning("Ring token refresh rejected (reason={Reason}); marked needs_relink.", reason);
     }
 
     private void ApplyTokens(RingAccountLink link, RingTokenResult tokens)

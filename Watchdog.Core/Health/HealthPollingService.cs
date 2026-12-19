@@ -57,9 +57,16 @@ public sealed class HealthPollingService
             }
             catch (NeedsRelinkException)
             {
-                // Refresh failed: the link now needs re-linking. Skip it this cycle;
-                // the UI surfaces needs_relink. Do not treat as a hard error.
-                _logger.LogWarning("Skipping poll for link {LinkId}: needs relink", link.Id);
+                // Refresh definitively rejected: the link now needs re-linking. Skip
+                // it this cycle; the UI surfaces needs_relink. Not a hard error.
+                _logger.LogWarning("Skipping poll: link needs relink.");
+                continue;
+            }
+            catch (TransientLinkException)
+            {
+                // Temporary Ring/network/refresh failure: the link is still healthy.
+                // Skip this cycle and try again next tick; never downgrade the link.
+                _logger.LogWarning("Skipping poll: transient Ring/refresh failure.");
                 continue;
             }
 
