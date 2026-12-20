@@ -96,9 +96,13 @@ public sealed class WebhookProcessingService
 
         if (payload is null || string.IsNullOrWhiteSpace(payload.EventType))
         {
-            _logger.LogWarning("Rejected webhook: body was not a parseable event payload.");
+            _logger.LogWarning("Webhook parse: result=failed (body was not a parseable event payload).");
             return WebhookResult.Invalid;
         }
+
+        // Safe to log: the event TYPE is a Ring-defined category string (e.g.
+        // motion_detected), not an id, token, secret, or payload value.
+        _logger.LogInformation("Webhook parse: result=ok, event_type={EventType}.", payload.EventType);
 
         var now = _clock.UtcNow;
         var rawHash = HashRaw(rawBody);

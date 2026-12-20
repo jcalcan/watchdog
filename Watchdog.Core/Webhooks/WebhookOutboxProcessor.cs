@@ -173,7 +173,7 @@ public sealed class WebhookOutboxProcessor
 
                 // Exactly one alert per event; the UNIQUE webhook_event_id index
                 // backs this even under a re-run.
-                await _store.TryInsertAlertAsync(new Alert
+                var alertCreated = await _store.TryInsertAlertAsync(new Alert
                 {
                     Id = Guid.NewGuid(),
                     HouseholdId = device.HouseholdId,
@@ -184,6 +184,11 @@ public sealed class WebhookOutboxProcessor
                     ReasonCodes = reason,
                     CreatedAt = evt.ReceivedAt,
                 }, cancellationToken);
+                // Safe: event TYPE only (a Ring category string), plus whether a new
+                // alert row was created. No ids, payload values, or secrets.
+                _logger.LogInformation(
+                    "Webhook side effect: event_type={EventType}, alert_created={AlertCreated}.",
+                    evt.EventType, alertCreated);
                 break;
             }
 
