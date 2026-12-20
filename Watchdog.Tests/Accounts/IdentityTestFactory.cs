@@ -40,6 +40,7 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
         builder.UseSetting("RING_HMAC_SIGNATURE_KEY", "test-webhook-secret-value");
         builder.UseSetting("HealthPolling:Enabled", "false");
         builder.UseSetting("Webhook:RunOutboxProcessor", "false");
+        builder.UseSetting("Notifications:RunDispatcher", "false");
 
         builder.ConfigureTestServices(services =>
         {

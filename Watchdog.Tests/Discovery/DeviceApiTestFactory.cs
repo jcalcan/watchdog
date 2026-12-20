@@ -49,6 +49,7 @@ public sealed class DeviceApiTestFactory : WebApplicationFactory<Program>
         builder.UseSetting("RING_HMAC_SIGNATURE_KEY", HmacKey);
         builder.UseSetting("HealthPolling:Enabled", "false");
         builder.UseSetting("Webhook:RunOutboxProcessor", "false");
+        builder.UseSetting("Notifications:RunDispatcher", "false");
 
         builder.ConfigureTestServices(services =>
         {

@@ -12,15 +12,43 @@ public sealed class CapturingEmailSender : IEmailSender
 {
     private readonly object _gate = new();
     private readonly List<(string Email, string Url)> _sent = new();
+    private readonly List<(string Email, string Subject, string Body)> _incidents = new();
 
     public IReadOnlyList<(string Email, string Url)> Sent
     {
         get { lock (_gate) { return _sent.ToList(); } }
     }
 
+    /// <summary>All incident-summary emails captured, in send order.</summary>
+    public IReadOnlyList<(string Email, string Subject, string Body)> Incidents
+    {
+        get { lock (_gate) { return _incidents.ToList(); } }
+    }
+
+    /// <summary>
+    /// When &gt; 0, the next N incident sends throw <see cref="EmailSendException"/>
+    /// (to exercise transient-failure retry). Decremented per throw.
+    /// </summary>
+    public int FailIncidentSends { get; set; }
+
     public Task SendMagicLinkAsync(string toEmail, string magicLinkUrl, CancellationToken cancellationToken = default)
     {
         lock (_gate) { _sent.Add((toEmail, magicLinkUrl)); }
+        return Task.CompletedTask;
+    }
+
+    public Task SendIncidentNotificationAsync(
+        string toEmail, string subject, string bodyText, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (FailIncidentSends > 0)
+            {
+                FailIncidentSends--;
+                throw new EmailSendException("Simulated transient email failure.");
+            }
+            _incidents.Add((toEmail, subject, bodyText));
+        }
         return Task.CompletedTask;
     }
 

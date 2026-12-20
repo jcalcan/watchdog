@@ -552,6 +552,34 @@ public class RingWebhookEndpointTests
     }
 
     [Fact]
+    public async Task One_incident_notification_per_group_idempotent_under_duplicate_and_retry()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        var (householdId, _) = await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId, "Backdoor");
+
+        // Two grouped motion events + a duplicate of the first.
+        var first = Envelope("motion_detected", "evt-n1", device: MotionDeviceRingId);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(first))).StatusCode);
+        factory.Clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.SendAsync(SignedRequest(Envelope("motion_detected", "evt-n2", device: MotionDeviceRingId)))).StatusCode);
+        // Duplicate delivery of the first event.
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(first))).StatusCode);
+
+        // Drain twice to exercise an outbox re-run.
+        await factory.DrainOutboxAsync();
+        await factory.DrainOutboxAsync();
+
+        var (groups, notifications) = await factory.WithDbAsync(async db => (
+            await db.Alerts.Where(a => a.HouseholdId == householdId).Select(a => a.GroupId).Distinct().CountAsync(),
+            await db.IncidentNotifications.CountAsync(n => n.HouseholdId == householdId)));
+
+        Assert.Equal(1, groups);          // the two events grouped into one incident
+        Assert.Equal(1, notifications);   // exactly one notification row for the group
+    }
+
+    [Fact]
     public async Task New_alert_does_not_join_a_legacy_empty_group_alert()
     {
         using var factory = new WebhookTestFactory();

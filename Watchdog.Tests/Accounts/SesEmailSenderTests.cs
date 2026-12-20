@@ -1,6 +1,7 @@
 using Amazon.SimpleEmailV2;
 using Amazon.SimpleEmailV2.Model;
 using Microsoft.Extensions.Logging.Abstractions;
+using Watchdog.Core.Accounts;
 using Watchdog.Infrastructure.Accounts;
 
 namespace Watchdog.Tests.Accounts;

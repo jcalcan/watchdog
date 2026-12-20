@@ -58,6 +58,7 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
         // Do not run the background outbox timer; tests drain it deterministically
         // via DrainOutboxAsync so side-effect timing is controlled.
         builder.UseSetting("Webhook:RunOutboxProcessor", "false");
+        builder.UseSetting("Notifications:RunDispatcher", "false");
 
         builder.ConfigureTestServices(services =>
         {
