@@ -552,6 +552,58 @@ public class RingWebhookEndpointTests
     }
 
     [Fact]
+    public async Task New_alert_does_not_join_a_legacy_empty_group_alert()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        var (householdId, deviceId) = await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId, "Backdoor");
+
+        // A pre-grouping alert exists with the EMPTY group id, timestamped "now".
+        await factory.WithDbAsync<object?>(async db =>
+        {
+            var evt = new Watchdog.Core.Domain.WebhookEvent
+            {
+                Id = Guid.NewGuid(),
+                ProviderEventId = "evt-legacy",
+                EventType = "motion_detected",
+                DeviceId = deviceId,
+                HouseholdId = householdId,
+                ReceivedAt = factory.Clock.UtcNow,
+            };
+            db.WebhookEvents.Add(evt);
+            db.Alerts.Add(new Watchdog.Core.Domain.Alert
+            {
+                Id = Guid.NewGuid(),
+                HouseholdId = householdId,
+                DeviceId = deviceId!.Value,
+                WebhookEventId = evt.Id,
+                Score = 0.5,
+                ReasonCodes = "motion_detected",
+                GroupId = Guid.Empty,          // legacy empty group
+                CreatedAt = factory.Clock.UtcNow,
+            });
+            await db.SaveChangesAsync();
+            return null;
+        });
+
+        // A fresh motion arrives within the 60s window of the legacy alert.
+        factory.Clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.SendAsync(SignedRequest(Envelope("motion_detected", "evt-new", device: MotionDeviceRingId)))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var newAlertGroup = await factory.WithDbAsync(db =>
+            db.Alerts.Where(a => a.WebhookEventId != Guid.Empty)
+                .Join(db.WebhookEvents, a => a.WebhookEventId, e => e.Id, (a, e) => new { a.GroupId, e.ProviderEventId })
+                .Where(x => x.ProviderEventId == "evt-new")
+                .Select(x => x.GroupId)
+                .SingleAsync());
+
+        // The new alert got its OWN non-empty group, not the legacy empty one.
+        Assert.NotEqual(Guid.Empty, newAlertGroup);
+    }
+
+    [Fact]
     public async Task Duplicate_delivery_does_not_create_a_second_group_or_alert()
     {
         using var factory = new WebhookTestFactory();

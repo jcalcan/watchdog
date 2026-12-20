@@ -171,8 +171,10 @@ public sealed class EfWebhookStore : IWebhookStore
         // Materialize this household's candidate alerts and pick the window
         // neighbor in memory: the SQLite test provider cannot ORDER BY / compare a
         // DateTimeOffset in SQL, and a household's recent alert set is small.
+        // Exclude the EMPTY group id: pre-grouping rows all carried Guid.Empty and
+        // must never attract a new alert into a shared bogus incident.
         var candidates = await _db.Alerts
-            .Where(a => a.HouseholdId == householdId)
+            .Where(a => a.HouseholdId == householdId && a.GroupId != Guid.Empty)
             .Select(a => new { a.GroupId, a.CreatedAt })
             .ToListAsync(cancellationToken);
 

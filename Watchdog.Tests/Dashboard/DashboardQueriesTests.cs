@@ -253,6 +253,32 @@ public class DashboardQueriesTests
     }
 
     [Fact]
+    public async Task Empty_group_id_alerts_are_returned_as_distinct_singletons()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var device = SeedDevice(db, HouseholdA, "ring-a-1");
+        var t0 = DateTimeOffset.Parse("2026-12-20T00:00:00Z");
+
+        // Three legacy alerts that all carry Guid.Empty (pre-grouping rows).
+        SeedAlert(db, HouseholdA, device, "motion_detected", null, t0, Guid.Empty);
+        SeedAlert(db, HouseholdA, device, "motion_detected", null, t0.AddSeconds(1), Guid.Empty);
+        SeedAlert(db, HouseholdA, device, "motion_detected", null, t0.AddSeconds(2), Guid.Empty);
+        db.SaveChanges();
+
+        var queries = new EfDashboardQueries(db);
+        var page = await queries.GetAlertsAsync(HouseholdA, 50, null);
+
+        // Each is surfaced as its own singleton group (never one shared incident).
+        var groupIds = page.Alerts.Select(a => a.GroupId).ToList();
+        Assert.Equal(3, groupIds.Count);
+        Assert.Equal(3, groupIds.Distinct().Count());
+        Assert.DoesNotContain(Guid.Empty, groupIds);
+        // The substituted group id is the alert's own id.
+        Assert.All(page.Alerts, a => Assert.Equal(a.Id, a.GroupId));
+    }
+
+    [Fact]
     public async Task Alerts_cursor_pages_without_overlap_or_gaps()
     {
         var (connection, db) = SqliteDbContextFactory.Create();

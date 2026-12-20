@@ -97,7 +97,11 @@ public sealed class EfDashboardQueries : IDashboardQueries
         var page = ordered.Take(pageSize).ToList();
         var views = page
             .Select(r => new AlertView(
-                r.Id, r.DeviceName, r.EventType, r.SubType, r.EventTimeUtc, r.CreatedAt, r.GroupId))
+                r.Id, r.DeviceName, r.EventType, r.SubType, r.EventTimeUtc, r.CreatedAt,
+                // An empty group id (pre-grouping rows) is NOT a real incident:
+                // surface each such alert as its own singleton group (its own id),
+                // so legacy rows never collapse into one bogus incident.
+                r.GroupId == Guid.Empty ? r.Id : r.GroupId))
             .ToList();
 
         // Emit a next cursor only when a full page was returned AND more remain.
