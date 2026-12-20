@@ -220,6 +220,118 @@ public class DashboardQueriesTests
         Assert.Equal(LinkStatus.Claimed, (await queries.GetLinkStatusAsync(HouseholdB)).State);
     }
 
+    [Fact]
+    public async Task Alerts_are_household_scoped_newest_first_with_safe_fields()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var deviceA = SeedDevice(db, HouseholdA, "ring-a-1");
+        var deviceB = SeedDevice(db, HouseholdB, "ring-b-1");
+        var t0 = DateTimeOffset.Parse("2026-12-20T00:00:00Z");
+
+        var older = SeedAlert(db, HouseholdA, deviceA, "motion_detected", "human", t0, Guid.NewGuid());
+        var newer = SeedAlert(db, HouseholdA, deviceA, "button_press", null, t0.AddMinutes(5), Guid.NewGuid());
+        SeedAlert(db, HouseholdB, deviceB, "motion_detected", null, t0.AddMinutes(1), Guid.NewGuid());
+        db.SaveChanges();
+
+        var queries = new EfDashboardQueries(db);
+        var page = await queries.GetAlertsAsync(HouseholdA, 50, null);
+
+        // Only household A's alerts, newest first.
+        Assert.Equal(2, page.Alerts.Count);
+        Assert.Equal(newer, page.Alerts[0].Id);
+        Assert.Equal(older, page.Alerts[1].Id);
+
+        // Safe fields: device NAME (not ring id), event type + sub_type, times, group.
+        var first = page.Alerts[0];
+        Assert.Equal("Device ring-a-1", first.DeviceName);
+        Assert.Equal("button_press", first.EventType);
+        Assert.Equal("human", page.Alerts[1].SubType);
+
+        // The device NAME is surfaced, never the raw Ring device id.
+        Assert.All(page.Alerts, a => Assert.NotEqual("ring-a-1", a.DeviceName));
+    }
+
+    [Fact]
+    public async Task Alerts_cursor_pages_without_overlap_or_gaps()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var device = SeedDevice(db, HouseholdA, "ring-a-1");
+        var t0 = DateTimeOffset.Parse("2026-12-20T00:00:00Z");
+        var ids = new List<Guid>();
+        for (var i = 0; i < 5; i++)
+        {
+            ids.Add(SeedAlert(db, HouseholdA, device, "motion_detected", null, t0.AddMinutes(i), Guid.NewGuid()));
+        }
+        db.SaveChanges();
+
+        var queries = new EfDashboardQueries(db);
+        var page1 = await queries.GetAlertsAsync(HouseholdA, 2, null);
+        Assert.Equal(2, page1.Alerts.Count);
+        Assert.NotNull(page1.NextCursor);
+
+        var page2 = await queries.GetAlertsAsync(HouseholdA, 2, page1.NextCursor);
+        Assert.Equal(2, page2.Alerts.Count);
+
+        var page3 = await queries.GetAlertsAsync(HouseholdA, 2, page2.NextCursor);
+        Assert.Single(page3.Alerts);
+        Assert.Null(page3.NextCursor); // last page
+
+        // All five ids seen exactly once, newest first overall.
+        var seen = page1.Alerts.Concat(page2.Alerts).Concat(page3.Alerts).Select(a => a.Id).ToList();
+        Assert.Equal(5, seen.Distinct().Count());
+        Assert.Equal(ids[4], seen[0]); // newest first
+        Assert.Equal(ids[0], seen[4]);
+    }
+
+    [Fact]
+    public async Task Alerts_limit_is_clamped_to_max()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var device = SeedDevice(db, HouseholdA, "ring-a-1");
+        SeedAlert(db, HouseholdA, device, "motion_detected", null,
+            DateTimeOffset.Parse("2026-12-20T00:00:00Z"), Guid.NewGuid());
+        db.SaveChanges();
+
+        var queries = new EfDashboardQueries(db);
+        // An absurd limit is clamped; the call still succeeds and returns the row.
+        var page = await queries.GetAlertsAsync(HouseholdA, 10_000, null);
+        Assert.Single(page.Alerts);
+    }
+
+    private static Guid SeedAlert(
+        WatchdogDbContext db, Guid householdId, Guid deviceId, string eventType, string? subType,
+        DateTimeOffset at, Guid groupId)
+    {
+        var eventId = Guid.NewGuid();
+        db.WebhookEvents.Add(new WebhookEvent
+        {
+            Id = eventId,
+            ProviderEventId = "evt-" + eventId.ToString("N"),
+            EventType = eventType,
+            DeviceId = deviceId,
+            HouseholdId = householdId,
+            ReceivedAt = at,
+            EventTimeUtc = at,
+            SubType = subType,
+        });
+        var alertId = Guid.NewGuid();
+        db.Alerts.Add(new Alert
+        {
+            Id = alertId,
+            HouseholdId = householdId,
+            DeviceId = deviceId,
+            WebhookEventId = eventId,
+            Score = 0.5,
+            ReasonCodes = eventType,
+            GroupId = groupId,
+            CreatedAt = at,
+        });
+        return alertId;
+    }
+
     private static Guid SeedDevice(WatchdogDbContext db, Guid householdId, string ringId)
     {
         if (!db.Households.Any(h => h.Id == householdId))

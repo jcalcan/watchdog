@@ -16,6 +16,27 @@ public sealed record DeviceView(
     string? LatestSignalStrength,
     DateTimeOffset? LatestSampledAt);
 
+/// <summary>
+/// A single alert for the UI feed. Carries ONLY safe fields: the Watchdog alert
+/// id (our own GUID, not a Ring id), the device NAME (not the Ring device id),
+/// the event type and sub_type (Ring category strings, not payloads), the event
+/// and created timestamps, and the incident group id (our own GUID). No Ring
+/// account/device ids, payloads, tokens, or secrets.
+/// </summary>
+public sealed record AlertView(
+    Guid Id,
+    string DeviceName,
+    string EventType,
+    string? SubType,
+    DateTimeOffset? EventTimeUtc,
+    DateTimeOffset CreatedAt,
+    Guid GroupId);
+
+/// <summary>A page of alerts plus an optional cursor for the next page.</summary>
+public sealed record AlertPage(
+    IReadOnlyList<AlertView> Alerts,
+    string? NextCursor);
+
 /// <summary>A single health sample point for charting.</summary>
 public sealed record HealthSampleView(
     DateTimeOffset SampledAt,
@@ -60,6 +81,16 @@ public interface IDashboardQueries
         Guid householdId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Returns a household's alerts newest-first, bounded by <paramref name="limit"/>
+    /// (clamped to <see cref="DashboardLimits.MaxAlerts"/>). <paramref name="cursor"/>
+    /// is an opaque token from a prior page's NextCursor; pass null for the first
+    /// page. Scoped to the household; returns only safe <see cref="AlertView"/>
+    /// fields. Never exposes Ring ids, payloads, tokens, or secrets.
+    /// </summary>
+    Task<AlertPage> GetAlertsAsync(
+        Guid householdId, int limit, string? cursor, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Returns a device's health samples ordered by sampled_at (ascending) for
     /// charting, optionally bounded by <paramref name="from"/>/<paramref name="to"/>.
     /// Returns null if the device does not belong to the household. Throws
@@ -98,6 +129,12 @@ public static class DashboardLimits
 {
     /// <summary>Max sample points returned per series, to bound payload size.</summary>
     public const int MaxPoints = 5000;
+
+    /// <summary>Default alerts page size when the caller does not specify one.</summary>
+    public const int DefaultAlerts = 50;
+
+    /// <summary>Hard upper bound on an alerts page, so a caller cannot ask for everything.</summary>
+    public const int MaxAlerts = 200;
 }
 
 /// <summary>

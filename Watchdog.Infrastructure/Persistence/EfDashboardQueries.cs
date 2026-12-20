@@ -51,6 +51,98 @@ public sealed class EfDashboardQueries : IDashboardQueries
         return views;
     }
 
+    public async Task<AlertPage> GetAlertsAsync(
+        Guid householdId, int limit, string? cursor, CancellationToken cancellationToken = default)
+    {
+        var pageSize = Math.Clamp(limit, 1, DashboardLimits.MaxAlerts);
+
+        // Join alert -> device to surface the device NAME (never the Ring device
+        // id). Scoped strictly to the household. Materialize then order in memory:
+        // the SQLite test provider cannot ORDER BY a DateTimeOffset in SQL, and a
+        // household's alert set is bounded.
+        var rows = await (
+            from a in _db.Alerts
+            where a.HouseholdId == householdId
+            join d in _db.Devices on a.DeviceId equals d.Id into dj
+            from d in dj.DefaultIfEmpty()
+            join e in _db.WebhookEvents on a.WebhookEventId equals e.Id into ej
+            from e in ej.DefaultIfEmpty()
+            select new
+            {
+                a.Id,
+                DeviceName = d != null ? d.Name : "Unknown device",
+                EventType = e != null ? e.EventType : (a.ReasonCodes ?? string.Empty),
+                SubType = e != null ? e.SubType : null,
+                EventTimeUtc = e != null ? e.EventTimeUtc : null,
+                a.CreatedAt,
+                a.GroupId,
+            }).ToListAsync(cancellationToken);
+
+        // Newest first; (CreatedAt desc, Id desc) is a stable total order.
+        var ordered = rows
+            .OrderByDescending(r => r.CreatedAt)
+            .ThenByDescending(r => r.Id)
+            .ToList();
+
+        // Cursor = the last (CreatedAt, Id) returned; skip past it for the next page.
+        if (TryDecodeAlertCursor(cursor, out var afterTicks, out var afterId))
+        {
+            var afterCreated = new DateTimeOffset(afterTicks, TimeSpan.Zero);
+            ordered = ordered
+                .Where(r => r.CreatedAt < afterCreated
+                    || (r.CreatedAt == afterCreated && r.Id.CompareTo(afterId) < 0))
+                .ToList();
+        }
+
+        var page = ordered.Take(pageSize).ToList();
+        var views = page
+            .Select(r => new AlertView(
+                r.Id, r.DeviceName, r.EventType, r.SubType, r.EventTimeUtc, r.CreatedAt, r.GroupId))
+            .ToList();
+
+        // Emit a next cursor only when a full page was returned AND more remain.
+        string? nextCursor = null;
+        if (page.Count == pageSize && ordered.Count > pageSize)
+        {
+            var last = page[^1];
+            nextCursor = EncodeAlertCursor(last.CreatedAt, last.Id);
+        }
+
+        return new AlertPage(views, nextCursor);
+    }
+
+    /// <summary>Opaque cursor: base64url of "{utcTicks}:{guid}". Carries no secret.</summary>
+    private static string EncodeAlertCursor(DateTimeOffset createdAt, Guid id)
+    {
+        var raw = $"{createdAt.UtcTicks}:{id:N}";
+        return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(raw))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    }
+
+    private static bool TryDecodeAlertCursor(string? cursor, out long ticks, out Guid id)
+    {
+        ticks = 0;
+        id = Guid.Empty;
+        if (string.IsNullOrWhiteSpace(cursor))
+        {
+            return false;
+        }
+        try
+        {
+            var padded = cursor.Replace('-', '+').Replace('_', '/');
+            padded = padded.PadRight(padded.Length + (4 - padded.Length % 4) % 4, '=');
+            var raw = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(padded));
+            var parts = raw.Split(':', 2);
+            return parts.Length == 2
+                && long.TryParse(parts[0], out ticks)
+                && Guid.TryParseExact(parts[1], "N", out id);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
     public async Task<IReadOnlyList<HealthSampleView>?> GetDeviceHealthAsync(
         Guid householdId,
         Guid deviceId,
