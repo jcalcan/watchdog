@@ -36,6 +36,9 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
     private readonly SqliteConnection _connection;
     public FakeClock Clock { get; } = new(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
 
+    /// <summary>Captures all log lines so tests can assert safe diagnostic categories.</summary>
+    public CapturingLoggerProvider Logs { get; } = new();
+
     public WebhookTestFactory()
     {
         _connection = new SqliteConnection("DataSource=:memory:");
@@ -71,6 +74,9 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
             // Mock Ring client keyed to the deterministic clock (health is stable).
             services.RemoveAll<IRingApiClient>();
             services.AddSingleton<IRingApiClient>(new MockRingApiClient(Clock));
+
+            // Capture logs so tests can assert safe webhook diagnostic categories.
+            services.AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(Logs);
 
             // Create the schema once.
             using var scope = services.BuildServiceProvider().CreateScope();
