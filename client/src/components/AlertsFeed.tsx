@@ -5,54 +5,48 @@ import {
   isSessionExpired,
   type Alert,
 } from '../api/watchdog'
+import IncidentCard from './IncidentCard'
+
+/** Initial page size — a sensible cap so there is no wall of rows. */
+const PAGE_SIZE = 10
 
 interface AlertsFeedProps {
   /** Called when a data call returns 401 so the app can route to sign-in. */
   onSessionExpired: () => void
-}
-
-/** Human label for a Ring event type (keeps unknown types readable). */
-function eventLabel(eventType: string): string {
-  switch (eventType) {
-    case 'motion_detected':
-      return 'Motion'
-    case 'button_press':
-      return 'Doorbell press'
-    case 'contact_sensor_faulted':
-      return 'Contact opened'
-    case 'contact_sensor_cleared':
-      return 'Contact closed'
-    default:
-      // Fall back to a readable form of the raw type (never hide unknowns).
-      return eventType.replace(/_/g, ' ')
-  }
-}
-
-/** "Motion · human" when a sub_type is present, else just the event label. */
-function alertLabel(alert: Alert): string {
-  const base = eventLabel(alert.eventType)
-  return alert.subType ? `${base} · ${alert.subType}` : base
+  /** Lifts the loaded alerts so the parent can derive summary stats (real data). */
+  onAlertsChange?: (alerts: Alert[]) => void
 }
 
 /**
- * Verified Alerts feed. Loads /api/alerts (newest first), groups the flat list
- * into incident cards by groupId, and shows device names, event labels, local
- * time, and a count when a group has more than one alert. Loading, empty, and
- * error states plus a Refresh button. A 401 routes back to sign-in.
+ * Verified Alerts feed. Loads the first page of /api/alerts (newest first,
+ * capped at PAGE_SIZE) and renders grouped incident cards. A "Load more" button
+ * pages via the existing cursor, so the initial view is never a 49-row wall.
+ * Loading, empty, and error states plus a Refresh button. A 401 routes to sign-in.
  */
-export function AlertsFeed({ onSessionExpired }: AlertsFeedProps) {
+export function AlertsFeed({ onSessionExpired, onAlertsChange }: AlertsFeedProps) {
   const [alerts, setAlerts] = useState<Alert[]>([])
+  const [cursor, setCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
 
-  const load = useCallback(
+  const publish = useCallback(
+    (next: Alert[]) => {
+      setAlerts(next)
+      onAlertsChange?.(next)
+    },
+    [onAlertsChange],
+  )
+
+  const loadFirst = useCallback(
     async (signal?: AbortSignal) => {
       setError(null)
       try {
-        const page = await fetchAlerts(undefined, signal)
+        const page = await fetchAlerts({ limit: PAGE_SIZE }, signal)
         if (signal?.aborted) return
-        setAlerts(page.alerts)
+        publish(page.alerts)
+        setCursor(page.nextCursor)
       } catch (err: unknown) {
         if (signal?.aborted) return
         if (isSessionExpired(err)) {
@@ -62,33 +56,51 @@ export function AlertsFeed({ onSessionExpired }: AlertsFeedProps) {
         setError(err instanceof Error ? err.message : 'Failed to load alerts.')
       }
     },
-    [onSessionExpired],
+    [onSessionExpired, publish],
   )
 
   useEffect(() => {
     const controller = new AbortController()
     setLoading(true)
-    load(controller.signal).finally(() => {
+    loadFirst(controller.signal).finally(() => {
       if (!controller.signal.aborted) setLoading(false)
     })
     return () => controller.abort()
-  }, [load])
+  }, [loadFirst])
 
   async function handleRefresh() {
     setRefreshing(true)
-    await load()
+    await loadFirst()
     setRefreshing(false)
+  }
+
+  async function handleLoadMore() {
+    if (!cursor) return
+    setLoadingMore(true)
+    try {
+      const page = await fetchAlerts({ limit: PAGE_SIZE, cursor })
+      publish([...alerts, ...page.alerts])
+      setCursor(page.nextCursor)
+    } catch (err: unknown) {
+      if (isSessionExpired(err)) {
+        onSessionExpired()
+        return
+      }
+      setError(err instanceof Error ? err.message : 'Failed to load more alerts.')
+    } finally {
+      setLoadingMore(false)
+    }
   }
 
   const groups = useMemo(() => groupAlerts(alerts), [alerts])
 
   return (
-    <section className="wd-panel wd-panel-alerts" aria-label="Alerts">
-      <div className="wd-alerts-header">
+    <section className="wd-card wd-alerts" aria-label="Alerts">
+      <div className="wd-card-head">
         <h2>Alerts</h2>
         <button
           type="button"
-          className="wd-refresh-alerts"
+          className="wd-btn wd-btn-secondary"
           onClick={handleRefresh}
           disabled={refreshing || loading}
           aria-busy={refreshing}
@@ -98,41 +110,37 @@ export function AlertsFeed({ onSessionExpired }: AlertsFeedProps) {
       </div>
 
       {loading ? (
-        <p className="wd-status">Loading alerts…</p>
+        <p className="wd-state wd-state-loading">Loading alerts…</p>
       ) : error ? (
-        <p className="wd-status wd-error" role="alert">
+        <p className="wd-state wd-state-error" role="alert">
           Could not load alerts: {error}
         </p>
       ) : groups.length === 0 ? (
-        <p className="wd-status">No alerts yet.</p>
+        <div className="wd-state wd-state-empty">
+          <p className="wd-state-title">No alerts yet</p>
+          <p className="wd-state-sub">Verified alerts from your Ring devices will appear here.</p>
+        </div>
       ) : (
-        <ul className="wd-alert-groups">
-          {groups.map((group) => (
-            <li key={group.groupId} className="wd-alert-card">
-              <div className="wd-alert-card-header">
-                <span className="wd-alert-time">
-                  {new Date(group.latestAt).toLocaleString()}
-                </span>
-                {group.alerts.length > 1 ? (
-                  <span className="wd-alert-count" aria-label="events in this incident">
-                    {group.alerts.length} events
-                  </span>
-                ) : null}
-              </div>
-              <ul className="wd-alert-items">
-                {group.alerts.map((alert) => (
-                  <li key={alert.id} className="wd-alert-item">
-                    <span className="wd-alert-device">{alert.deviceName}</span>
-                    <span className="wd-alert-event">{alertLabel(alert)}</span>
-                    <span className="wd-alert-item-time">
-                      {new Date(alert.createdAt).toLocaleTimeString()}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="wd-incidents">
+            {groups.map((group) => (
+              <IncidentCard key={group.groupId} group={group} />
+            ))}
+          </ul>
+          {cursor ? (
+            <div className="wd-alerts-more">
+              <button
+                type="button"
+                className="wd-btn wd-btn-secondary"
+                onClick={handleLoadMore}
+                disabled={loadingMore}
+                aria-busy={loadingMore}
+              >
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </button>
+            </div>
+          ) : null}
+        </>
       )}
     </section>
   )

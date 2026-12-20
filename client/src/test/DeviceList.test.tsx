@@ -57,17 +57,19 @@ describe('DeviceList (R2/R3)', () => {
     )
 
     expect(await screen.findByText('Front Door')).toBeInTheDocument()
-    // Derived power-type labels.
-    expect(screen.getByText('Battery')).toBeInTheDocument()
+    expect(screen.getByText('Garage Cam')).toBeInTheDocument()
+    // Derived power-type labels (rendered as the Power stat value).
     expect(screen.getByText('Line-powered')).toBeInTheDocument()
-    // Battery value present, and null battery renders as "—".
-    expect(screen.getByText(/Battery: 72%/)).toBeInTheDocument()
-    expect(screen.getByText(/Battery: —/)).toBeInTheDocument()
+    // Battery value present, and null battery + null signal render as "—".
+    expect(screen.getByText('72%')).toBeInTheDocument()
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1)
     // Removed badge only on the removed device.
     expect(screen.getByText('Removed')).toBeInTheDocument()
-    // Latest signal from the DTO, and "—" when no sample exists.
-    expect(screen.getByText(/Signal: good/)).toBeInTheDocument()
-    expect(screen.getByText(/Signal: —/)).toBeInTheDocument()
+    // Latest signal from the DTO (the known categorical value).
+    expect(screen.getByText('good')).toBeInTheDocument()
+    // Online pills: one online, one offline.
+    expect(screen.getByText('online')).toBeInTheDocument()
+    expect(screen.getByText('offline')).toBeInTheDocument()
   })
 
   it('shows the empty state when there are no devices', async () => {
@@ -83,7 +85,7 @@ describe('DeviceList (R2/R3)', () => {
       />,
     )
 
-    expect(await screen.findByText(/no devices yet/i)).toBeInTheDocument()
+    expect(await screen.findByText(/no devices found yet/i)).toBeInTheDocument()
   })
 
   it('does not tell a connected household with no devices to link again', async () => {

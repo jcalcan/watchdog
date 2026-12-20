@@ -44,12 +44,14 @@ export function LinkScreen({ linkState, onUnlinked }: LinkScreenProps) {
   }
 
   return (
-    <section className="wd-panel wd-panel-link" aria-label="Ring account link">
-      <h2>Ring account</h2>
+    <section className="wd-card wd-panel-link" aria-label="Ring account link">
+      <div className="wd-card-head">
+        <h2>Ring account</h2>
+      </div>
 
       {linkState === LinkState.Unlinked ? (
         <div className="wd-link-state" data-state="unlinked">
-          <p className="wd-status">No Ring account is linked yet.</p>
+          <p className="wd-state">No Ring account is linked yet.</p>
           {/*
             TODO: there is no /auth/ring/start redirect available in the
             one-way link flow, so we cannot offer a "start linking" link here.
@@ -66,7 +68,7 @@ export function LinkScreen({ linkState, onUnlinked }: LinkScreenProps) {
 
       {linkState === LinkState.Awaiting ? (
         <div className="wd-link-state" data-state="awaiting">
-          <p className="wd-status" role="status">
+          <p className="wd-state" role="status">
             Waiting for your Ring account link to complete…
           </p>
           <p>Keep this page open; the status will update when linking finishes.</p>
@@ -75,15 +77,15 @@ export function LinkScreen({ linkState, onUnlinked }: LinkScreenProps) {
 
       {linkState === LinkState.Claimed ? (
         <div className="wd-link-state" data-state="claimed">
-          <p className="wd-status wd-link-connected">
+          <p className="wd-state wd-link-connected">
             Your Ring account is connected.
           </p>
           {error ? (
-            <p className="wd-status wd-error" role="alert">
+            <p className="wd-state wd-state-error" role="alert">
               {error}
             </p>
           ) : null}
-          <button type="button" onClick={handleUnlink} disabled={unlinking}>
+          <button type="button" className="wd-btn wd-btn-secondary" onClick={handleUnlink} disabled={unlinking}>
             {unlinking ? 'Unlinking…' : 'Unlink Ring account'}
           </button>
         </div>
@@ -91,7 +93,7 @@ export function LinkScreen({ linkState, onUnlinked }: LinkScreenProps) {
 
       {linkState === LinkState.NeedsRelink ? (
         <div className="wd-link-state" data-state="needs_relink">
-          <p className="wd-status wd-error" role="alert">
+          <p className="wd-state wd-state-error" role="alert">
             Your Ring account link needs attention — please re-link to keep
             device monitoring working.
           </p>

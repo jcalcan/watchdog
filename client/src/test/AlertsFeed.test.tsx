@@ -54,8 +54,10 @@ describe('AlertsFeed', () => {
 
     render(<AlertsFeed onSessionExpired={() => {}} />)
 
-    expect(await screen.findByText('Backdoor')).toBeInTheDocument()
-    expect(screen.queryByText(/events/i)).not.toBeInTheDocument()
+    // Backdoor appears in the header summary and the item row; the point of this
+    // test is that there is no "N events" count for a single-alert incident.
+    expect((await screen.findAllByText('Backdoor')).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/\d+ events/i)).not.toBeInTheDocument()
   })
 
   it('shows the empty state when there are no alerts', async () => {

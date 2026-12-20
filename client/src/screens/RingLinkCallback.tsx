@@ -96,33 +96,34 @@ export default function RingLinkCallback({ signedIn }: { signedIn: boolean }) {
   }
 
   return (
-    <div className="wd-app">
-      <header className="wd-header">
-        <h1>Watchdog for Ring</h1>
-        <p className="wd-subtitle">Connecting your Ring account</p>
-      </header>
-      <main className="wd-main wd-main-single">
-        {state.kind === 'missing' && (
-          <p className="wd-status">
-            This link is missing its verification details. Start linking again from the Ring app.
-          </p>
-        )}
-        {state.kind === 'loading' && <p className="wd-status">Finishing the connection…</p>}
-        {state.kind === 'linked' && (
-          <p className="wd-status wd-status-ok">
-            Your Ring account is connected. You can return to the dashboard.
-          </p>
-        )}
-        {state.kind === 'expired' && (
-          <p className="wd-status wd-status-error">
-            This connection link has expired. Start linking again from the Ring app.
-          </p>
-        )}
-        {state.kind === 'failed' && (
-          <p className="wd-status wd-status-error">
-            We couldn’t finish connecting your Ring account. Please try again.
-          </p>
-        )}
+    <div className="wd-auth-screen">
+      <main className="wd-auth-main">
+        <section className="wd-card wd-auth-card" aria-label="Connecting your Ring account">
+          <div className="wd-card-head">
+            <h2>Connecting your Ring account</h2>
+          </div>
+          {state.kind === 'missing' && (
+            <p className="wd-state">
+              This link is missing its verification details. Start linking again from the Ring app.
+            </p>
+          )}
+          {state.kind === 'loading' && <p className="wd-state wd-state-loading">Finishing the connection…</p>}
+          {state.kind === 'linked' && (
+            <p className="wd-state wd-link-connected">
+              Your Ring account is connected. You can return to the dashboard.
+            </p>
+          )}
+          {state.kind === 'expired' && (
+            <p className="wd-state wd-state-error">
+              This connection link has expired. Start linking again from the Ring app.
+            </p>
+          )}
+          {state.kind === 'failed' && (
+            <p className="wd-state wd-state-error">
+              We couldn’t finish connecting your Ring account. Please try again.
+            </p>
+          )}
+        </section>
       </main>
       <Footer />
     </div>

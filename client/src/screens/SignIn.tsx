@@ -44,22 +44,21 @@ export function SignIn({ sessionExpiredMessage, returnPath }: SignInProps) {
   }
 
   return (
-    <div className="wd-app">
-      <header className="wd-header">
-        <h1>Watchdog for Ring</h1>
-        <p className="wd-subtitle">Sign in to your dashboard</p>
-      </header>
+    <div className="wd-auth-screen">
+      <main className="wd-auth-main">
+        <section className="wd-card wd-auth-card" aria-label="Sign in">
+          <div className="wd-card-head">
+            <h2>Sign in to Watchdog</h2>
+          </div>
 
-      <main className="wd-main wd-main-single">
-        <section className="wd-panel wd-panel-auth" aria-label="Sign in">
           {sessionExpiredMessage ? (
-            <p className="wd-status wd-error" role="status">
+            <p className="wd-state wd-state-error" role="status">
               {sessionExpiredMessage}
             </p>
           ) : null}
 
           {status === 'sent' ? (
-            <p className="wd-status" role="status">
+            <p className="wd-state" role="status">
               If that email can sign in, a link is on its way.
             </p>
           ) : (
@@ -78,12 +77,12 @@ export function SignIn({ sessionExpiredMessage, returnPath }: SignInProps) {
               </label>
 
               {status === 'error' ? (
-                <p className="wd-status wd-error" role="alert">
+                <p className="wd-state wd-state-error" role="alert">
                   Something went wrong sending your link. Please try again.
                 </p>
               ) : null}
 
-              <button type="submit" disabled={status === 'loading'}>
+              <button type="submit" className="wd-btn wd-btn-primary" disabled={status === 'loading'}>
                 {status === 'loading' ? 'Sending…' : 'Send sign-in link'}
               </button>
             </form>
