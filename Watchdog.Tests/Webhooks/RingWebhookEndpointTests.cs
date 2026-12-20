@@ -449,7 +449,7 @@ public class RingWebhookEndpointTests
     }
 
     [Fact]
-    public async Task Contact_sensor_event_is_stored_under_contact_scope_no_alert()
+    public async Task Contact_sensor_event_is_stored_and_surfaced_as_an_alert()
     {
         using var factory = new WebhookTestFactory();
         var client = factory.CreateClient();
@@ -463,7 +463,9 @@ public class RingWebhookEndpointTests
             await db.WebhookEvents.CountAsync(e => e.ProviderEventId == "evt-contact"),
             await db.Alerts.CountAsync()));
         Assert.Equal(1, events); // stored (contact scope active)
-        Assert.Equal(0, alerts); // no alert in Week 1
+        // Verified Alerts v1: contact-sensor events now surface in the feed so they
+        // can join an incident group with nearby motion.
+        Assert.Equal(1, alerts);
     }
 
     [Fact]
@@ -482,5 +484,90 @@ public class RingWebhookEndpointTests
             await db.WebhookOutbox.CountAsync()));
         Assert.Equal(1, events);
         Assert.Equal(1, outboxRows);
+    }
+
+    [Fact]
+    public async Task Cross_device_events_within_60s_share_one_incident_group()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        var (householdId, _) = await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId, "Backdoor");
+        const string secondDeviceRingId = "ring-device-0002";
+        await factory.SeedDeviceAsync(householdId, secondDeviceRingId, "Indoor cam");
+
+        // Motion on device A, then contact on device B 30s later (within window).
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.SendAsync(SignedRequest(Envelope("motion_detected", "evt-g1", device: MotionDeviceRingId)))).StatusCode);
+        factory.Clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.SendAsync(SignedRequest(Envelope("contact_sensor_faulted", "evt-g2", device: secondDeviceRingId)))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var groups = await factory.WithDbAsync(db =>
+            db.Alerts.Where(a => a.HouseholdId == householdId).Select(a => a.GroupId).ToListAsync());
+        Assert.Equal(2, groups.Count);                 // two alerts preserved (one per event)
+        Assert.Single(groups.Distinct());              // but a single incident group
+    }
+
+    [Fact]
+    public async Task Events_more_than_60s_apart_form_separate_groups()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        var (householdId, _) = await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId, "Backdoor");
+
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.SendAsync(SignedRequest(Envelope("motion_detected", "evt-w1", device: MotionDeviceRingId)))).StatusCode);
+        // 61 seconds later: outside the 60s window -> a new incident group.
+        factory.Clock.Advance(TimeSpan.FromSeconds(61));
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.SendAsync(SignedRequest(Envelope("motion_detected", "evt-w2", device: MotionDeviceRingId)))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var groups = await factory.WithDbAsync(db =>
+            db.Alerts.Where(a => a.HouseholdId == householdId).Select(a => a.GroupId).ToListAsync());
+        Assert.Equal(2, groups.Count);
+        Assert.Equal(2, groups.Distinct().Count());    // two separate incidents
+    }
+
+    [Fact]
+    public async Task Events_exactly_at_the_60s_boundary_group_together()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        var (householdId, _) = await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId, "Backdoor");
+
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.SendAsync(SignedRequest(Envelope("motion_detected", "evt-b1", device: MotionDeviceRingId)))).StatusCode);
+        // Exactly 60s: the window is inclusive, so this joins the same group.
+        factory.Clock.Advance(TimeSpan.FromSeconds(60));
+        Assert.Equal(HttpStatusCode.OK,
+            (await client.SendAsync(SignedRequest(Envelope("motion_detected", "evt-b2", device: MotionDeviceRingId)))).StatusCode);
+        await factory.DrainOutboxAsync();
+
+        var groups = await factory.WithDbAsync(db =>
+            db.Alerts.Where(a => a.HouseholdId == householdId).Select(a => a.GroupId).ToListAsync());
+        Assert.Equal(2, groups.Count);
+        Assert.Single(groups.Distinct());
+    }
+
+    [Fact]
+    public async Task Duplicate_delivery_does_not_create_a_second_group_or_alert()
+    {
+        using var factory = new WebhookTestFactory();
+        var client = factory.CreateClient();
+        var (householdId, _) = await factory.SeedLinkedHouseholdAsync(AccountId, MotionDeviceRingId, "Backdoor");
+
+        var body = Envelope("motion_detected", "evt-dup-group", device: MotionDeviceRingId);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(SignedRequest(body))).StatusCode);
+        // Drain twice to also exercise an outbox re-run.
+        await factory.DrainOutboxAsync();
+        await factory.DrainOutboxAsync();
+
+        var groups = await factory.WithDbAsync(db =>
+            db.Alerts.Where(a => a.HouseholdId == householdId).Select(a => a.GroupId).ToListAsync());
+        Assert.Single(groups);                         // exactly one alert
+        Assert.Single(groups.Distinct());              // exactly one group
     }
 }

@@ -20,6 +20,15 @@ public class Alert
     /// <summary>Machine-readable reason codes explaining the rank.</summary>
     public string? ReasonCodes { get; set; }
 
+    /// <summary>
+    /// Incident grouping key. Alerts in the same household whose <see cref="CreatedAt"/>
+    /// fall within a 60-second window share one group id, so the UI can show one
+    /// incident card spanning multiple devices and event types while the
+    /// individual alerts are preserved. Assigned at insert time from the already
+    /// persisted alerts, so it is idempotent under duplicate delivery / retry.
+    /// </summary>
+    public Guid GroupId { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public DateTimeOffset? AcknowledgedAt { get; set; }

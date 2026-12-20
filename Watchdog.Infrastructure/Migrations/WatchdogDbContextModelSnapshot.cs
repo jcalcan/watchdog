@@ -41,6 +41,10 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("device_id");
 
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("group_id");
+
                     b.Property<Guid>("HouseholdId")
                         .HasColumnType("uuid")
                         .HasColumnName("household_id");
@@ -61,11 +65,12 @@ namespace Watchdog.Infrastructure.Migrations
 
                     b.HasIndex("DeviceId");
 
-                    b.HasIndex("HouseholdId");
-
                     b.HasIndex("WebhookEventId")
                         .IsUnique()
                         .HasDatabaseName("ux_alerts_webhook_event_id");
+
+                    b.HasIndex("HouseholdId", "CreatedAt")
+                        .HasDatabaseName("ix_alerts_household_created_at");
 
                     b.ToTable("alerts", (string)null);
                 });

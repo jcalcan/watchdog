@@ -162,6 +162,28 @@ public sealed class EfWebhookStore : IWebhookStore
         }
     }
 
+    public async Task<Guid?> FindGroupIdWithinWindowAsync(
+        Guid householdId, DateTimeOffset createdAt, TimeSpan window, CancellationToken cancellationToken = default)
+    {
+        var lower = createdAt - window;
+        var upper = createdAt + window;
+
+        // Materialize this household's candidate alerts and pick the window
+        // neighbor in memory: the SQLite test provider cannot ORDER BY / compare a
+        // DateTimeOffset in SQL, and a household's recent alert set is small.
+        var candidates = await _db.Alerts
+            .Where(a => a.HouseholdId == householdId)
+            .Select(a => new { a.GroupId, a.CreatedAt })
+            .ToListAsync(cancellationToken);
+
+        return candidates
+            .Where(a => a.CreatedAt >= lower && a.CreatedAt <= upper)
+            .OrderBy(a => a.CreatedAt)
+            .ThenBy(a => a.GroupId)           // deterministic tie-break
+            .Select(a => (Guid?)a.GroupId)
+            .FirstOrDefault();
+    }
+
     public async Task MarkOutboxProcessedAsync(
         WebhookOutbox outbox, DateTimeOffset processedAt, CancellationToken cancellationToken = default)
     {

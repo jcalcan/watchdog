@@ -93,6 +93,25 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
         return await action(db);
     }
 
+    /// <summary>Adds a second device to an EXISTING household (for cross-device tests).</summary>
+    public async Task<Guid> SeedDeviceAsync(Guid householdId, string ringDeviceId, string name)
+    {
+        return await WithDbAsync(async db =>
+        {
+            var id = Guid.NewGuid();
+            db.Devices.Add(new Watchdog.Core.Domain.Device
+            {
+                Id = id,
+                HouseholdId = householdId,
+                RingDeviceId = ringDeviceId,
+                Name = name,
+                PowerType = Watchdog.Core.Domain.PowerType.LinePowered,
+            });
+            await db.SaveChangesAsync();
+            return id;
+        });
+    }
+
     /// <summary>
     /// Deterministically drains the webhook outbox (the background timer is off in
     /// tests), applying pending side effects exactly as the hosted service would.

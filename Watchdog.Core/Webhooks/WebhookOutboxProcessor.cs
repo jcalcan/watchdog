@@ -165,39 +165,68 @@ public sealed class WebhookOutboxProcessor
                     return;
                 }
 
-                // Reason codes carry the event type and the preserved sub_type
-                // (e.g. "motion_detected:human"), including unknown sub_types.
-                var reason = string.IsNullOrWhiteSpace(evt.SubType)
-                    ? evt.EventType
-                    : $"{evt.EventType}:{evt.SubType}";
-
-                // Exactly one alert per event; the UNIQUE webhook_event_id index
-                // backs this even under a re-run.
-                var alertCreated = await _store.TryInsertAlertAsync(new Alert
-                {
-                    Id = Guid.NewGuid(),
-                    HouseholdId = device.HouseholdId,
-                    DeviceId = device.Id,
-                    WebhookEventId = evt.Id,
-                    // Week-1 placeholder ranking: button_press ranks above motion.
-                    Score = evt.EventType == "button_press" ? 1.0 : 0.5,
-                    ReasonCodes = reason,
-                    CreatedAt = evt.ReceivedAt,
-                }, cancellationToken);
-                // Safe: event TYPE only (a Ring category string), plus whether a new
-                // alert row was created. No ids, payload values, or secrets.
+                // Week-1 placeholder ranking: button_press ranks above motion.
+                var alertCreated = await CreateGroupedAlertAsync(
+                    evt, device, score: evt.EventType == "button_press" ? 1.0 : 0.5, cancellationToken);
                 _logger.LogInformation(
                     "Webhook side effect: event_type={EventType}, alert_created={AlertCreated}.",
                     evt.EventType, alertCreated);
                 break;
             }
 
-            // Contact-sensor events are accepted under the contact-sensor scope and
-            // stored (with sub_type preserved). Week 1 records them without an alert
-            // or health sample; richer handling arrives with the Sensors work.
+            // Contact-sensor events are accepted under the contact-sensor scope.
+            // Verified Alerts v1 surfaces them in the alerts feed (so they can join
+            // an incident group with nearby motion), with a low placeholder rank.
             case "contact_sensor_faulted":
             case "contact_sensor_cleared":
+            {
+                var device = await _store.FindDeviceByIdAsync(evt.DeviceId.Value, cancellationToken);
+                if (device is null)
+                {
+                    return;
+                }
+                var created = await CreateGroupedAlertAsync(evt, device, score: 0.3, cancellationToken);
+                _logger.LogInformation(
+                    "Webhook side effect: event_type={EventType}, alert_created={AlertCreated}.",
+                    evt.EventType, created);
                 break;
+            }
         }
+    }
+
+    /// <summary>Incident grouping window: events this close in one household are one group.</summary>
+    public static readonly TimeSpan GroupingWindow = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Inserts exactly one alert for <paramref name="evt"/> (the UNIQUE
+    /// webhook_event_id index makes a re-run a no-op), assigning the incident
+    /// group id BEFORE insert: it reuses the group of any existing alert in the
+    /// same household within <see cref="GroupingWindow"/> of this alert's
+    /// created_at, else starts a new group. Reason codes carry event type +
+    /// preserved sub_type. created_at is the event's receipt time (stable), so the
+    /// grouping is idempotent under duplicate delivery and outbox retry.
+    /// </summary>
+    private async Task<bool> CreateGroupedAlertAsync(
+        WebhookEvent evt, Device device, double score, CancellationToken cancellationToken)
+    {
+        var reason = string.IsNullOrWhiteSpace(evt.SubType)
+            ? evt.EventType
+            : $"{evt.EventType}:{evt.SubType}";
+
+        var createdAt = evt.ReceivedAt;
+        var existingGroup = await _store.FindGroupIdWithinWindowAsync(
+            device.HouseholdId, createdAt, GroupingWindow, cancellationToken);
+
+        return await _store.TryInsertAlertAsync(new Alert
+        {
+            Id = Guid.NewGuid(),
+            HouseholdId = device.HouseholdId,
+            DeviceId = device.Id,
+            WebhookEventId = evt.Id,
+            Score = score,
+            ReasonCodes = reason,
+            GroupId = existingGroup ?? Guid.NewGuid(),
+            CreatedAt = createdAt,
+        }, cancellationToken);
     }
 }

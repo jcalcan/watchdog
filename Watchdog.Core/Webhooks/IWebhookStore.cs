@@ -69,6 +69,18 @@ public interface IWebhookStore
     Task<bool> TryInsertAlertAsync(Alert alert, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Returns the incident group id to use for a NEW alert in
+    /// <paramref name="householdId"/> created at <paramref name="createdAt"/>:
+    /// the group of the earliest existing alert in that household whose
+    /// created_at is within <paramref name="window"/> of it, or null when there is
+    /// no neighbor (the caller then starts a new group). Scoped to the household
+    /// and deterministic off persisted created_at, so duplicate delivery / outbox
+    /// retry reuse the same group.
+    /// </summary>
+    Task<Guid?> FindGroupIdWithinWindowAsync(
+        Guid householdId, DateTimeOffset createdAt, TimeSpan window, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Marks one outbox row processed (stamps processed_at on both the outbox row
     /// and its event) and persists all pending changes in one SaveChanges.
     /// </summary>
