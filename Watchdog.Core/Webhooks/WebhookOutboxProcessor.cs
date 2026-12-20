@@ -216,8 +216,9 @@ public sealed class WebhookOutboxProcessor
         var createdAt = evt.ReceivedAt;
         var existingGroup = await _store.FindGroupIdWithinWindowAsync(
             device.HouseholdId, createdAt, GroupingWindow, cancellationToken);
+        var groupId = existingGroup ?? Guid.NewGuid();
 
-        return await _store.TryInsertAlertAsync(new Alert
+        var inserted = await _store.TryInsertAlertAsync(new Alert
         {
             Id = Guid.NewGuid(),
             HouseholdId = device.HouseholdId,
@@ -225,8 +226,18 @@ public sealed class WebhookOutboxProcessor
             WebhookEventId = evt.Id,
             Score = score,
             ReasonCodes = reason,
-            GroupId = existingGroup ?? Guid.NewGuid(),
+            GroupId = groupId,
             CreatedAt = createdAt,
         }, cancellationToken);
+
+        // Ensure a single pending notification per incident group. Idempotent
+        // (UNIQUE group_id): the first alert in a group creates it; later alerts
+        // and retries are no-ops. first_event_at anchors the 60s collection window.
+        if (inserted)
+        {
+            await _store.EnsureIncidentNotificationAsync(
+                device.HouseholdId, groupId, createdAt, cancellationToken);
+        }
+        return inserted;
     }
 }

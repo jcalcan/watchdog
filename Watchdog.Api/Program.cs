@@ -181,6 +181,13 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     // Dashboard read model consumed by the React client.
     builder.Services.AddDashboardQueries();
 
+    // Verified Alerts notifications: one summary email per incident group after a
+    // 60s collection window. The background dispatcher can be disabled in tests
+    // (Notifications:RunDispatcher=false) and driven deterministically.
+    var runDispatcher = !string.Equals(
+        Config("Notifications:RunDispatcher"), "false", StringComparison.OrdinalIgnoreCase);
+    builder.Services.AddNotifications(Config("APP_BASE_URL"), runDispatcher);
+
     // Health Guardian poller: configurable interval (HealthPolling:IntervalHours,
     // default 6h). Because there is no battery webhook, battery/status is polled.
     builder.Services.Configure<HealthPollingOptions>(

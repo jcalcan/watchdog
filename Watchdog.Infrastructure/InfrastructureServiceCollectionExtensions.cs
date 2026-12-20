@@ -6,12 +6,14 @@ using Watchdog.Core.Dashboard;
 using Watchdog.Core.Discovery;
 using Watchdog.Core.Health;
 using Watchdog.Core.Linking;
+using Watchdog.Core.Notifications;
 using Watchdog.Core.Ring;
 using Watchdog.Core.Security;
 using Watchdog.Core.Webhooks;
 using Amazon.SimpleEmailV2;
 using Watchdog.Infrastructure.Accounts;
 using Watchdog.Infrastructure.Health;
+using Watchdog.Infrastructure.Notifications;
 using Watchdog.Infrastructure.Persistence;
 using Watchdog.Infrastructure.Ring;
 using Watchdog.Infrastructure.Security;
@@ -140,6 +142,26 @@ public static class InfrastructureServiceCollectionExtensions
     public static IServiceCollection AddDashboardQueries(this IServiceCollection services)
     {
         services.AddScoped<IDashboardQueries, EfDashboardQueries>();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers notification preferences + the per-incident email dispatcher: the
+    /// store (scoped), the Core dispatcher (scoped, uses the scoped store/email),
+    /// and the BackgroundService that drives it. <paramref name="dashboardUrl"/>
+    /// is embedded in the email (from APP_BASE_URL). Set
+    /// <paramref name="runDispatcher"/> false in tests to drive RunOnceAsync directly.
+    /// </summary>
+    public static IServiceCollection AddNotifications(
+        this IServiceCollection services, string? dashboardUrl, bool runDispatcher = true)
+    {
+        services.AddScoped<INotificationStore, EfNotificationStore>();
+        services.AddSingleton(new NotificationDispatcherOptions { DashboardUrl = dashboardUrl });
+        services.AddScoped<IncidentNotificationDispatcher>();
+        if (runDispatcher)
+        {
+            services.AddHostedService<IncidentNotificationHostedService>();
+        }
         return services;
     }
 

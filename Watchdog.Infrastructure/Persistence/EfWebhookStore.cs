@@ -186,6 +186,40 @@ public sealed class EfWebhookStore : IWebhookStore
             .FirstOrDefault();
     }
 
+    public async Task EnsureIncidentNotificationAsync(
+        Guid householdId, Guid groupId, DateTimeOffset firstEventAt, CancellationToken cancellationToken = default)
+    {
+        var exists = await _db.IncidentNotifications.AnyAsync(n => n.GroupId == groupId, cancellationToken);
+        if (exists)
+        {
+            return;
+        }
+        _db.IncidentNotifications.Add(new IncidentNotification
+        {
+            Id = Guid.NewGuid(),
+            GroupId = groupId,
+            HouseholdId = householdId,
+            FirstEventAt = firstEventAt,
+            Status = IncidentNotificationStatus.Pending,
+            AttemptCount = 0,
+            CreatedAt = firstEventAt,
+        });
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
+        {
+            // A concurrent writer created it first; the UNIQUE group_id guarantees
+            // one row. Detach our duplicate and treat as success.
+            foreach (var entry in _db.ChangeTracker.Entries<IncidentNotification>()
+                         .Where(e => e.State == EntityState.Added))
+            {
+                entry.State = EntityState.Detached;
+            }
+        }
+    }
+
     public async Task MarkOutboxProcessedAsync(
         WebhookOutbox outbox, DateTimeOffset processedAt, CancellationToken cancellationToken = default)
     {

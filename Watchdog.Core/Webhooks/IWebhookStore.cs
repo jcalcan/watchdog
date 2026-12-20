@@ -81,6 +81,16 @@ public interface IWebhookStore
         Guid householdId, DateTimeOffset createdAt, TimeSpan window, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Ensures exactly one pending incident-notification row exists for
+    /// <paramref name="groupId"/> in <paramref name="householdId"/>, with
+    /// first_event_at = <paramref name="firstEventAt"/>. No-op (and no second row)
+    /// when one already exists — relies on the UNIQUE group_id index, so duplicate
+    /// webhook delivery and outbox retries never create a second notification.
+    /// </summary>
+    Task EnsureIncidentNotificationAsync(
+        Guid householdId, Guid groupId, DateTimeOffset firstEventAt, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Marks one outbox row processed (stamps processed_at on both the outbox row
     /// and its event) and persists all pending changes in one SaveChanges.
     /// </summary>

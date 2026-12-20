@@ -126,6 +126,36 @@ namespace Watchdog.Infrastructure.Migrations
                     b.ToTable("devices", (string)null);
                 });
 
+            modelBuilder.Entity("Watchdog.Core.Domain.DeviceMute", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("device_id");
+
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("HouseholdId", "DeviceId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_device_mutes_household_device");
+
+                    b.ToTable("device_mutes", (string)null);
+                });
+
             modelBuilder.Entity("Watchdog.Core.Domain.HealthSample", b =>
                 {
                     b.Property<Guid>("Id")
@@ -259,6 +289,64 @@ namespace Watchdog.Infrastructure.Migrations
                     b.ToTable("incident_items", (string)null);
                 });
 
+            modelBuilder.Entity("Watchdog.Core.Domain.IncidentNotification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempt_count");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("FirstEventAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("first_event_at");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("group_id");
+
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<DateTimeOffset?>("SentAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("sent_at");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer")
+                        .HasColumnName("status");
+
+                    b.Property<string>("SuppressedReason")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("suppressed_reason");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_incident_notifications_group_id");
+
+                    b.HasIndex("HouseholdId");
+
+                    b.HasIndex("Status", "FirstEventAt")
+                        .HasDatabaseName("ix_incident_notifications_status_first_event");
+
+                    b.ToTable("incident_notifications", (string)null);
+                });
+
             modelBuilder.Entity("Watchdog.Core.Domain.IncidentPacket", b =>
                 {
                     b.Property<Guid>("Id")
@@ -340,6 +428,43 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasDatabaseName("ux_magic_link_tokens_token_hash");
 
                     b.ToTable("magic_link_tokens", (string)null);
+                });
+
+            modelBuilder.Entity("Watchdog.Core.Domain.NotificationPreference", b =>
+                {
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.Property<bool>("EmailAlertsEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("email_alerts_enabled");
+
+                    b.Property<string>("MinEventTypesCsv")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("min_event_types");
+
+                    b.Property<TimeOnly?>("QuietHoursEnd")
+                        .HasColumnType("time without time zone")
+                        .HasColumnName("quiet_hours_end");
+
+                    b.Property<TimeOnly?>("QuietHoursStart")
+                        .HasColumnType("time without time zone")
+                        .HasColumnName("quiet_hours_start");
+
+                    b.Property<string>("QuietHoursTimeZone")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("quiet_hours_tz");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("HouseholdId");
+
+                    b.ToTable("notification_preferences", (string)null);
                 });
 
             modelBuilder.Entity("Watchdog.Core.Domain.RingAccountLink", b =>
@@ -713,6 +838,25 @@ namespace Watchdog.Infrastructure.Migrations
                     b.Navigation("Household");
                 });
 
+            modelBuilder.Entity("Watchdog.Core.Domain.DeviceMute", b =>
+                {
+                    b.HasOne("Watchdog.Core.Domain.Device", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Watchdog.Core.Domain.Household", "Household")
+                        .WithMany()
+                        .HasForeignKey("HouseholdId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
+
+                    b.Navigation("Household");
+                });
+
             modelBuilder.Entity("Watchdog.Core.Domain.HealthSample", b =>
                 {
                     b.HasOne("Watchdog.Core.Domain.Device", "Device")
@@ -762,7 +906,29 @@ namespace Watchdog.Infrastructure.Migrations
                     b.Navigation("Packet");
                 });
 
+            modelBuilder.Entity("Watchdog.Core.Domain.IncidentNotification", b =>
+                {
+                    b.HasOne("Watchdog.Core.Domain.Household", "Household")
+                        .WithMany()
+                        .HasForeignKey("HouseholdId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Household");
+                });
+
             modelBuilder.Entity("Watchdog.Core.Domain.IncidentPacket", b =>
+                {
+                    b.HasOne("Watchdog.Core.Domain.Household", "Household")
+                        .WithMany()
+                        .HasForeignKey("HouseholdId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Household");
+                });
+
+            modelBuilder.Entity("Watchdog.Core.Domain.NotificationPreference", b =>
                 {
                     b.HasOne("Watchdog.Core.Domain.Household", "Household")
                         .WithMany()

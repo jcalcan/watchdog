@@ -1,0 +1,159 @@
+using Microsoft.AspNetCore.Mvc;
+using Watchdog.Api.Auth;
+using Watchdog.Core.Abstractions;
+using Watchdog.Core.Domain;
+using Watchdog.Core.Notifications;
+
+namespace Watchdog.Api.Controllers;
+
+/// <summary>
+/// Household notification settings + recent notification history. Authenticated
+/// and household-scoped via <see cref="CurrentSession"/>. Returns only safe
+/// fields — never Ring ids, payloads, tokens, or secrets.
+/// </summary>
+[ApiController]
+[Route("api/notifications")]
+[RequireSession]
+public sealed class NotificationsController : ControllerBase
+{
+    private readonly INotificationStore _store;
+    private readonly CurrentSession _current;
+    private readonly IClock _clock;
+
+    public NotificationsController(INotificationStore store, CurrentSession current, IClock clock)
+    {
+        _store = store;
+        _current = current;
+        _clock = clock;
+    }
+
+    public sealed record PreferencesBody(
+        bool EmailAlertsEnabled,
+        string? QuietHoursStart,
+        string? QuietHoursEnd,
+        string? QuietHoursTimeZone,
+        string[]? MinEventTypes,
+        string[]? MutedDeviceIds);
+
+    public sealed record PreferencesView(
+        bool EmailAlertsEnabled,
+        string? QuietHoursStart,
+        string? QuietHoursEnd,
+        string? QuietHoursTimeZone,
+        string[] MinEventTypes,
+        string[] MutedDeviceIds);
+
+    public sealed record NotificationView(
+        Guid GroupId, string Status, string? SuppressedReason,
+        DateTimeOffset FirstEventAt, DateTimeOffset? SentAt);
+
+    /// <summary>Returns the household's notification preferences + muted devices.</summary>
+    [HttpGet]
+    public async Task<IActionResult> Get(CancellationToken cancellationToken)
+    {
+        var pref = await _store.GetPreferenceAsync(_current.HouseholdId, cancellationToken)
+            ?? NotificationService.DefaultPreference(_current.HouseholdId);
+        var muted = await _store.GetMutedDeviceIdsAsync(_current.HouseholdId, cancellationToken);
+
+        return Ok(new PreferencesView(
+            pref.EmailAlertsEnabled,
+            pref.QuietHoursStart?.ToString("HH:mm"),
+            pref.QuietHoursEnd?.ToString("HH:mm"),
+            pref.QuietHoursTimeZone,
+            (NotificationService.ParseNotifiableTypes(pref) ?? new HashSet<string>()).ToArray(),
+            muted.Select(id => id.ToString()).ToArray()));
+    }
+
+    /// <summary>Updates the household's notification preferences + muted devices.</summary>
+    [HttpPut]
+    public async Task<IActionResult> Update([FromBody] PreferencesBody body, CancellationToken cancellationToken)
+    {
+        if (body is null)
+        {
+            return Problem(title: "Missing body", statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        if (!TryParseTime(body.QuietHoursStart, out var start)
+            || !TryParseTime(body.QuietHoursEnd, out var end))
+        {
+            return Problem(
+                title: "Invalid quiet hours",
+                detail: "Quiet hours must be HH:mm (24-hour) or omitted.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        // A timezone is accepted only if the server recognizes it; otherwise reject
+        // so the user does not silently get UTC.
+        if (!string.IsNullOrWhiteSpace(body.QuietHoursTimeZone) && !IsKnownTimeZone(body.QuietHoursTimeZone!))
+        {
+            return Problem(
+                title: "Unknown timezone",
+                detail: "Provide a valid IANA timezone id (e.g. America/Chicago).",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        var now = _clock.UtcNow;
+        var csv = body.MinEventTypes is { Length: > 0 }
+            ? string.Join(',', body.MinEventTypes.Where(t => !string.IsNullOrWhiteSpace(t)))
+            : null;
+
+        await _store.UpsertPreferenceAsync(new NotificationPreference
+        {
+            HouseholdId = _current.HouseholdId,
+            EmailAlertsEnabled = body.EmailAlertsEnabled,
+            QuietHoursStart = start,
+            QuietHoursEnd = end,
+            QuietHoursTimeZone = string.IsNullOrWhiteSpace(body.QuietHoursTimeZone) ? null : body.QuietHoursTimeZone,
+            MinEventTypesCsv = csv,
+            UpdatedAt = now,
+        }, cancellationToken);
+
+        // Muted devices: only ids that are valid GUIDs; the store ignores any not
+        // owned by this household.
+        var muteIds = (body.MutedDeviceIds ?? Array.Empty<string>())
+            .Select(s => Guid.TryParse(s, out var g) ? g : (Guid?)null)
+            .Where(g => g is not null)
+            .Select(g => g!.Value)
+            .ToList();
+        await _store.SetMutedDevicesAsync(_current.HouseholdId, muteIds, now, cancellationToken);
+
+        return await Get(cancellationToken);
+    }
+
+    /// <summary>Recent notification outcomes (sent/suppressed/failed) for the history view.</summary>
+    [HttpGet("history")]
+    public async Task<IActionResult> History(CancellationToken cancellationToken)
+    {
+        var rows = await _store.GetRecentNotificationsAsync(_current.HouseholdId, 50, cancellationToken);
+        return Ok(rows.Select(n => new NotificationView(
+            n.GroupId, n.Status.ToString().ToLowerInvariant(), n.SuppressedReason, n.FirstEventAt, n.SentAt)));
+    }
+
+    private static bool TryParseTime(string? value, out TimeOnly? parsed)
+    {
+        parsed = null;
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true; // omitted is valid (disables that bound)
+        }
+        if (TimeOnly.TryParseExact(value, "HH:mm", out var t))
+        {
+            parsed = t;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsKnownTimeZone(string id)
+    {
+        try
+        {
+            TimeZoneInfo.FindSystemTimeZoneById(id);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+}

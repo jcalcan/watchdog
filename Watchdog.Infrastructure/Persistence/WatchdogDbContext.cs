@@ -31,6 +31,9 @@ public class WatchdogDbContext : DbContext
     public DbSet<IncidentPacket> IncidentPackets => Set<IncidentPacket>();
     public DbSet<IncidentItem> IncidentItems => Set<IncidentItem>();
     public DbSet<Subscription> Subscriptions => Set<Subscription>();
+    public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
+    public DbSet<DeviceMute> DeviceMutes => Set<DeviceMute>();
+    public DbSet<IncidentNotification> IncidentNotifications => Set<IncidentNotification>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -55,5 +58,8 @@ public class WatchdogDbContext : DbContext
         modelBuilder.ApplyConfiguration(new IncidentPacketConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new IncidentItemConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new SubscriptionConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new NotificationPreferenceConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new DeviceMuteConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new IncidentNotificationConfiguration(isNpgsql));
     }
 }

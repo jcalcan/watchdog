@@ -11,4 +11,24 @@ public interface IEmailSender
 {
     /// <summary>Sends the magic-link sign-in email to <paramref name="toEmail"/>.</summary>
     Task SendMagicLinkAsync(string toEmail, string magicLinkUrl, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends a single incident-summary email. <paramref name="subject"/> and
+    /// <paramref name="bodyText"/> are composed by the caller from SAFE fields
+    /// only (device names, event labels, times, dashboard link) — never Ring ids,
+    /// payloads, tokens, or secrets. Throws <see cref="EmailSendException"/> on a
+    /// provider failure so the caller can retry transient errors.
+    /// </summary>
+    Task SendIncidentNotificationAsync(
+        string toEmail, string subject, string bodyText, CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Raised when an email provider call fails. Carries no recipient, link, or
+/// message body. Lives in Core so services can catch it without depending on the
+/// Infrastructure adapter.
+/// </summary>
+public sealed class EmailSendException : Exception
+{
+    public EmailSendException(string message, Exception? inner = null) : base(message, inner) { }
 }

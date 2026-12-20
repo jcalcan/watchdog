@@ -21,4 +21,12 @@ public sealed class LogEmailSender : IEmailSender
         _logger.LogInformation("[DEV magic link] to={Email} url={Url}", toEmail, magicLinkUrl);
         return Task.CompletedTask;
     }
+
+    public Task SendIncidentNotificationAsync(
+        string toEmail, string subject, string bodyText, CancellationToken cancellationToken = default)
+    {
+        // Local only: log that an incident email would be sent (subject only).
+        _logger.LogInformation("[DEV incident email] to={Email} subject={Subject}", toEmail, subject);
+        return Task.CompletedTask;
+    }
 }

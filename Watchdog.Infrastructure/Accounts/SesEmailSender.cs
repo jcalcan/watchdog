@@ -93,10 +93,37 @@ public sealed class SesEmailSender : IEmailSender
             throw new EmailSendException("Failed to send the sign-in email via SES.", ex);
         }
     }
-}
 
-/// <summary>Raised when an email provider call fails. Carries no recipient or link.</summary>
-public sealed class EmailSendException : Exception
-{
-    public EmailSendException(string message, Exception inner) : base(message, inner) { }
+    public async Task SendIncidentNotificationAsync(
+        string toEmail, string subject, string bodyText, CancellationToken cancellationToken = default)
+    {
+        var from = string.IsNullOrWhiteSpace(_options.FromName)
+            ? _options.FromAddress!
+            : $"{_options.FromName} <{_options.FromAddress}>";
+
+        var request = new SendEmailRequest
+        {
+            FromEmailAddress = from,
+            Destination = new Destination { ToAddresses = new List<string> { toEmail } },
+            Content = new EmailContent
+            {
+                Simple = new Message
+                {
+                    Subject = new Content { Data = subject },
+                    Body = new Body { Text = new Content { Data = bodyText } },
+                },
+            },
+        };
+
+        try
+        {
+            var response = await _ses.SendEmailAsync(request, cancellationToken);
+            _logger.LogInformation("Sent incident email (SES message id {MessageId}).", response.MessageId);
+        }
+        catch (AmazonSimpleEmailServiceV2Exception ex)
+        {
+            _logger.LogError(ex, "SES SendEmail failed (status {Status}).", ex.StatusCode);
+            throw new EmailSendException("Failed to send the incident email via SES.", ex);
+        }
+    }
 }
