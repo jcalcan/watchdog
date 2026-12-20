@@ -1,111 +1,257 @@
+/*
+ * Watchdog design system — tokens + base primitives.
+ *
+ * Every screen inherits these. Colors, spacing, radius, shadow, and type scale
+ * are CSS variables so a future dark theme is a token swap, not a rewrite. Light
+ * theme ships first; the [data-theme="dark"] block is the ready-to-fill hook.
+ */
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+  /* Brand + neutrals */
+  --wd-brand: #4f46e5; /* indigo — calm, trustworthy */
+  --wd-brand-600: #4338ca;
+  --wd-brand-050: #eef2ff;
+  --wd-ink-900: #0b1020; /* dark bar / strongest text */
+  --wd-ink-800: #141a2e;
+  --wd-ink-700: #1e2740;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+  --wd-text: #1f2937; /* body text */
+  --wd-text-muted: #6b7280; /* secondary text */
+  --wd-text-faint: #9ca3af;
+  --wd-text-invert: #e5e7eb; /* text on the dark bar */
 
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  --wd-bg: #f6f7fb; /* app background */
+  --wd-surface: #ffffff; /* cards */
+  --wd-surface-2: #f9fafb; /* subtle inset */
+  --wd-border: #e5e7eb;
+  --wd-border-strong: #d1d5db;
 
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
+  /* Status */
+  --wd-ok: #15803d;
+  --wd-ok-bg: #dcfce7;
+  --wd-warn: #b45309;
+  --wd-warn-bg: #fef3c7;
+  --wd-danger: #b91c1c;
+  --wd-danger-bg: #fee2e2;
+  --wd-info: #1d4ed8;
+  --wd-info-bg: #dbeafe;
+  --wd-neutral: #374151;
+  --wd-neutral-bg: #e5e7eb;
+
+  /* Spacing scale (4px base) */
+  --wd-space-1: 4px;
+  --wd-space-2: 8px;
+  --wd-space-3: 12px;
+  --wd-space-4: 16px;
+  --wd-space-5: 24px;
+  --wd-space-6: 32px;
+  --wd-space-7: 48px;
+
+  /* Radius */
+  --wd-radius-sm: 6px;
+  --wd-radius: 10px;
+  --wd-radius-lg: 14px;
+  --wd-radius-pill: 999px;
+
+  /* Shadow (soft, premium) */
+  --wd-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+  --wd-shadow:
+    0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
+  --wd-shadow-lg:
+    0 10px 25px -5px rgba(16, 24, 40, 0.12),
+    0 4px 10px -4px rgba(16, 24, 40, 0.08);
+
+  /* Type scale */
+  --wd-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --wd-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --wd-fs-xs: 0.75rem;
+  --wd-fs-sm: 0.875rem;
+  --wd-fs-md: 1rem;
+  --wd-fs-lg: 1.125rem;
+  --wd-fs-xl: 1.375rem;
+  --wd-fs-2xl: 1.75rem;
+
+  /* Layout */
+  --wd-content-max: 1120px;
+
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
-}
-
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   margin: 0;
+  font-family: var(--wd-font);
+  font-size: var(--wd-fs-md);
+  line-height: 1.5;
+  color: var(--wd-text);
+  background: var(--wd-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+#root {
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
 }
 
 h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
+h2,
+h3,
+h4 {
+  color: var(--wd-ink-900);
+  font-weight: 650;
+  line-height: 1.2;
+  margin: 0;
 }
 
 h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
+  font-size: var(--wd-fs-2xl);
+  letter-spacing: -0.02em;
 }
 h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
+  font-size: var(--wd-fs-xl);
+  letter-spacing: -0.01em;
 }
+h3 {
+  font-size: var(--wd-fs-lg);
+}
+h4 {
+  font-size: var(--wd-fs-sm);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--wd-text-muted);
+}
+
 p {
   margin: 0;
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+/* --- Buttons --------------------------------------------------------------- */
+button {
+  font: inherit;
+  cursor: pointer;
 }
 
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+.wd-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--wd-space-2);
+  min-height: 44px; /* touch target */
+  padding: 0 var(--wd-space-4);
+  border-radius: var(--wd-radius-sm);
+  border: 1px solid transparent;
+  font-size: var(--wd-fs-sm);
+  font-weight: 600;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.wd-btn-primary {
+  background: var(--wd-brand);
+  color: #fff;
+}
+.wd-btn-primary:hover:not(:disabled) {
+  background: var(--wd-brand-600);
+}
+
+.wd-btn-secondary {
+  background: var(--wd-surface);
+  border-color: var(--wd-border-strong);
+  color: var(--wd-text);
+}
+.wd-btn-secondary:hover:not(:disabled) {
+  border-color: var(--wd-brand);
+  color: var(--wd-brand-600);
+}
+
+.wd-btn-ghost {
+  background: transparent;
+  color: var(--wd-text-muted);
+  min-height: 36px;
+  padding: 0 var(--wd-space-3);
+}
+.wd-btn-ghost:hover:not(:disabled) {
+  color: var(--wd-text);
+}
+
+.wd-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* --- Pills ----------------------------------------------------------------- */
+.wd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--wd-fs-xs);
+  font-weight: 600;
+  padding: 2px 10px;
+  border-radius: var(--wd-radius-pill);
+  white-space: nowrap;
+}
+.wd-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.wd-pill-ok {
+  background: var(--wd-ok-bg);
+  color: var(--wd-ok);
+}
+.wd-pill-danger {
+  background: var(--wd-danger-bg);
+  color: var(--wd-danger);
+}
+.wd-pill-warn {
+  background: var(--wd-warn-bg);
+  color: var(--wd-warn);
+}
+.wd-pill-neutral {
+  background: var(--wd-neutral-bg);
+  color: var(--wd-neutral);
+}
+.wd-pill-info {
+  background: var(--wd-info-bg);
+  color: var(--wd-info);
+}
+
+/* --- Inputs ---------------------------------------------------------------- */
+input[type="email"],
+input[type="text"] {
+  font: inherit;
+  min-height: 44px;
+  padding: 0 var(--wd-space-3);
+  border: 1px solid var(--wd-border-strong);
+  border-radius: var(--wd-radius-sm);
+  background: var(--wd-surface);
+  color: var(--wd-text);
+}
+
+/* --- Focus + accessibility ------------------------------------------------- */
+:focus-visible {
+  outline: 2px solid var(--wd-brand);
+  outline-offset: 2px;
+  border-radius: var(--wd-radius-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
 }

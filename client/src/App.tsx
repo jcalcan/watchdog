@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import DeviceList from './components/DeviceList'
 import DeviceHealthChart from './components/DeviceHealthChart'
 import AlertsFeed from './components/AlertsFeed'
+import AppShell from './components/AppShell'
+import StatCard from './components/StatCard'
+import StatusPill from './components/StatusPill'
 import Footer from './components/Footer'
 import SignIn from './screens/SignIn'
 import LinkScreen from './screens/LinkScreen'
@@ -9,13 +12,42 @@ import RingLinkCallback from './screens/RingLinkCallback'
 import {
   fetchLinkStatus,
   fetchMe,
+  isRemoved,
   isSessionExpired,
   LinkState,
   signOut,
+  type Alert,
   type Device,
+  type LinkState as LinkStateType,
   type Me,
 } from './api/watchdog'
 import './App.css'
+
+/** Link-health pill for the summary card, from the real link state. */
+function linkHealthPill(linkState: LinkStateType | null) {
+  switch (linkState) {
+    case LinkState.Claimed:
+      return <StatusPill tone="ok" dot>Healthy</StatusPill>
+    case LinkState.Awaiting:
+      return <StatusPill tone="warn" dot>Linking</StatusPill>
+    case LinkState.NeedsRelink:
+      return <StatusPill tone="danger" dot>Needs relink</StatusPill>
+    case LinkState.Unlinked:
+      return <StatusPill tone="neutral" dot>Not linked</StatusPill>
+    default:
+      return null
+  }
+}
+
+/** True when an ISO timestamp falls on the local calendar day of `now`. */
+function isToday(iso: string, now: Date): boolean {
+  const d = new Date(iso)
+  return (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  )
+}
 
 type AuthState =
   | { status: 'checking' }
@@ -38,10 +70,34 @@ function App() {
   // Null while unknown/loading so the Link screen can show a loading state.
   const [linkState, setLinkState] = useState<LinkState | null>(null)
 
+  // Loaded data lifted from the feeds, used ONLY to derive real summary stats.
+  const [devices, setDevices] = useState<Device[] | null>(null)
+  const [alerts, setAlerts] = useState<Alert[] | null>(null)
+
+  const handleDevicesChange = useCallback((d: Device[]) => setDevices(d), [])
+  const handleAlertsChange = useCallback((a: Alert[]) => setAlerts(a), [])
+
   const handleSessionExpired = useCallback(() => {
     setSelectedDevice(null)
+    setDevices(null)
+    setAlerts(null)
     setAuth({ status: 'signed-out', message: SESSION_EXPIRED_MESSAGE })
   }, [])
+
+  // Summary stats, derived from real loaded data only (never invented). A stat
+  // whose source has not loaded is omitted rather than shown as a fake number.
+  const stats = useMemo(() => {
+    const now = new Date()
+    const active = devices?.filter((d) => !isRemoved(d)) ?? null
+    const devicesOnline =
+      active == null ? null : `${active.filter((d) => d.lastOnlineState === true).length}/${active.length}`
+    const alertsToday = alerts == null ? null : alerts.filter((a) => isToday(a.createdAt, now)).length
+    const incidentsToday =
+      alerts == null
+        ? null
+        : new Set(alerts.filter((a) => isToday(a.createdAt, now)).map((a) => a.groupId)).size
+    return { devicesOnline, alertsToday, incidentsToday }
+  }, [devices, alerts])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -91,14 +147,16 @@ function App() {
     }
     setSelectedDevice(null)
     setLinkState(null)
+    setDevices(null)
+    setAlerts(null)
     setAuth({ status: 'signed-out', message: null })
   }
 
   if (auth.status === 'checking') {
     return (
-      <div className="wd-app">
-        <main className="wd-main wd-main-single">
-          <p className="wd-status">Loading…</p>
+      <div className="wd-shell">
+        <main className="wd-content">
+          <p className="wd-state wd-state-loading">Loading…</p>
         </main>
         <Footer />
       </div>
@@ -117,20 +175,31 @@ function App() {
   }
 
   return (
-    <div className="wd-app">
-      <header className="wd-header">
-        <div>
-          <h1>Watchdog for Ring</h1>
-          <p className="wd-subtitle">Health Guardian — device status and history</p>
-        </div>
-        <button type="button" className="wd-signout" onClick={handleSignOut}>
-          Sign out
-        </button>
-      </header>
+    <AppShell
+      linkState={linkState}
+      onSignOut={handleSignOut}
+      title="Dashboard"
+      subtitle="Device health and verified alerts for your linked Ring account."
+    >
+      {/* Summary stats — real data only; a stat with no source is omitted. */}
+      <section className="wd-stats" aria-label="Summary">
+        {stats.devicesOnline != null ? (
+          <StatCard label="Devices online" value={stats.devicesOnline} />
+        ) : null}
+        {stats.alertsToday != null ? (
+          <StatCard label="Alerts today" value={stats.alertsToday} />
+        ) : null}
+        {stats.incidentsToday != null ? (
+          <StatCard label="Incidents today" value={stats.incidentsToday} />
+        ) : null}
+        {linkHealthPill(linkState) != null ? (
+          <StatCard label="Ring link" value={linkHealthPill(linkState)} />
+        ) : null}
+      </section>
 
       {linkState === null ? (
-        <section className="wd-panel" aria-label="Ring link">
-          <p className="wd-status">Loading Ring link status…</p>
+        <section className="wd-card" aria-label="Ring link">
+          <p className="wd-state wd-state-loading">Loading Ring link status…</p>
         </section>
       ) : (
         <LinkScreen
@@ -139,20 +208,26 @@ function App() {
         />
       )}
 
-      <AlertsFeed onSessionExpired={handleSessionExpired} />
+      <AlertsFeed
+        onSessionExpired={handleSessionExpired}
+        onAlertsChange={handleAlertsChange}
+      />
 
-      <main className="wd-main">
-        <section className="wd-panel wd-panel-devices" aria-label="Devices">
-          <h2>Devices</h2>
+      <div className="wd-grid-2">
+        <section className="wd-card wd-devices" aria-label="Devices">
+          <div className="wd-card-head">
+            <h2>Devices</h2>
+          </div>
           <DeviceList
             selectedDeviceId={selectedDevice?.id ?? null}
             onSelect={setSelectedDevice}
             onSessionExpired={handleSessionExpired}
             linkState={linkState}
+            onDevicesChange={handleDevicesChange}
           />
         </section>
 
-        <section className="wd-panel wd-panel-chart" aria-label="Health history">
+        <section className="wd-card wd-health" aria-label="Health history">
           {selectedDevice ? (
             <DeviceHealthChart
               deviceId={selectedDevice.id}
@@ -160,13 +235,14 @@ function App() {
               onSessionExpired={handleSessionExpired}
             />
           ) : (
-            <p className="wd-status">Select a device to see its health history.</p>
+            <div className="wd-state wd-state-empty">
+              <p className="wd-state-title">Select a device</p>
+              <p className="wd-state-sub">Choose a device to see its health history.</p>
+            </div>
           )}
         </section>
-      </main>
-
-      <Footer />
-    </div>
+      </div>
+    </AppShell>
   )
 }
 
