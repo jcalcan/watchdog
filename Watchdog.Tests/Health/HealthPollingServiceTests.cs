@@ -202,8 +202,11 @@ public class HealthPollingServiceTests
             NullLogger<Watchdog.Core.Discovery.DeviceDiscoveryService>.Instance);
         await discovery.DiscoverAsync(HouseholdId);
 
+        var detector = new Watchdog.Core.Notifications.HealthTransitionDetector(
+            new EfNotificationStore(db),
+            NullLogger<Watchdog.Core.Notifications.HealthTransitionDetector>.Instance);
         var poller = new HealthPollingService(
-            healthStore, linking, ring, clock, NullLogger<HealthPollingService>.Instance);
+            healthStore, linking, ring, clock, detector, NullLogger<HealthPollingService>.Instance);
         return (poller, HouseholdId);
     }
 }

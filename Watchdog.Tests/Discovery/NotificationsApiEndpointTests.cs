@@ -122,8 +122,63 @@ public class NotificationsApiEndpointTests
         return null;
     }
 
+    [Fact]
+    public async Task Health_preferences_round_trip()
+    {
+        using var factory = new DeviceApiTestFactory();
+        var (client, csrf, _) = await SignInAsync(factory, "health@example.com");
+
+        var save = await client.SendAsync(Put(csrf, new
+        {
+            emailAlertsEnabled = true,
+            deviceOfflineAlertsEnabled = true,
+            lowBatteryThreshold = 15,
+            poorSignalAlertsEnabled = true,
+            reminderIntervalMinutes = 120,
+        }));
+        Assert.Equal(HttpStatusCode.OK, save.StatusCode);
+
+        var prefs = await (await client.GetAsync("/api/notifications")).Content.ReadFromJsonAsync<PrefView>();
+        Assert.True(prefs!.DeviceOfflineAlertsEnabled);
+        Assert.Equal(15, prefs.LowBatteryThreshold);
+        Assert.True(prefs.PoorSignalAlertsEnabled);
+        Assert.Equal(120, prefs.ReminderIntervalMinutes);
+    }
+
+    [Fact]
+    public async Task Invalid_battery_threshold_is_rejected()
+    {
+        using var factory = new DeviceApiTestFactory();
+        var (client, csrf, _) = await SignInAsync(factory, "badbat@example.com");
+
+        var response = await client.SendAsync(Put(csrf, new
+        {
+            emailAlertsEnabled = true, lowBatteryThreshold = 150,
+        }));
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Health_summary_is_empty_and_scoped_by_session()
+    {
+        using var factory = new DeviceApiTestFactory();
+        var (client, _, _) = await SignInAsync(factory, "sum@example.com");
+
+        var summary = await (await client.GetAsync("/api/notifications/health-summary"))
+            .Content.ReadFromJsonAsync<List<AttentionView>>();
+        Assert.Empty(summary!); // no active conditions for a fresh household
+
+        // Unauthenticated is rejected.
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await factory.NewClient().GetAsync("/api/notifications/health-summary")).StatusCode);
+    }
+
     private sealed record MeResponse(Guid UserId, Guid HouseholdId);
     private sealed record PrefView(
         bool EmailAlertsEnabled, string? QuietHoursStart, string? QuietHoursEnd,
-        string? QuietHoursTimeZone, string[] MinEventTypes, string[] MutedDeviceIds);
+        string? QuietHoursTimeZone, string[] MinEventTypes, string[] MutedDeviceIds,
+        bool DeviceOfflineAlertsEnabled, int? LowBatteryThreshold,
+        bool PoorSignalAlertsEnabled, int? ReminderIntervalMinutes);
+    private sealed record AttentionView(
+        Guid DeviceId, string DeviceName, string Reason, DateTimeOffset Since, DateTimeOffset LastSampleAt);
 }
