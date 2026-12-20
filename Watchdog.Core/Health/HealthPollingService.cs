@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using Watchdog.Core.Abstractions;
 using Watchdog.Core.Domain;
 using Watchdog.Core.Linking;
+using Watchdog.Core.Notifications;
 using Watchdog.Core.Ring;
 
 namespace Watchdog.Core.Health;
@@ -20,6 +21,7 @@ public sealed class HealthPollingService
     private readonly AccountLinkingService _linking;
     private readonly IRingApiClient _ring;
     private readonly IClock _clock;
+    private readonly HealthTransitionDetector _detector;
     private readonly ILogger<HealthPollingService> _logger;
 
     public HealthPollingService(
@@ -27,12 +29,14 @@ public sealed class HealthPollingService
         AccountLinkingService linking,
         IRingApiClient ring,
         IClock clock,
+        HealthTransitionDetector detector,
         ILogger<HealthPollingService> logger)
     {
         _store = store;
         _linking = linking;
         _ring = ring;
         _clock = clock;
+        _detector = detector;
         _logger = logger;
     }
 
@@ -98,11 +102,12 @@ public sealed class HealthPollingService
                 try
                 {
                     var health = await _ring.GetDeviceHealthAsync(accessToken, device.RingDeviceId, cancellationToken);
+                    var sampledAt = _clock.UtcNow;
                     _store.AddHealthSample(new HealthSample
                     {
                         Id = Guid.NewGuid(),
                         DeviceId = device.Id,
-                        SampledAt = _clock.UtcNow,
+                        SampledAt = sampledAt,
                         OnlineState = health.OnlineState,
                         BatteryPercent = health.BatteryPercent,     // 255/absent already normalized to null
                         SignalStrength = health.SignalStrength,     // text until OH#25
@@ -113,7 +118,15 @@ public sealed class HealthPollingService
 
                     // Reflect the freshest reading on the device too.
                     device.LastOnlineState = health.OnlineState;
-                    device.LastSeenAt = _clock.UtcNow;
+                    device.LastSeenAt = sampledAt;
+
+                    // Health Guardian: detect condition transitions from this
+                    // reading. Honest data only — the DTO already normalizes the
+                    // battery sentinel / absent battery / epoch to null.
+                    await _detector.ApplyAsync(
+                        link.HouseholdId.Value,
+                        new HealthReading(device.Id, health.OnlineState, health.BatteryPercent, health.SignalStrength, sampledAt),
+                        cancellationToken);
                 }
                 catch (RingRateLimitedException ex)
                 {

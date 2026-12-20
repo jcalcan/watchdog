@@ -172,4 +172,105 @@ public sealed class EfNotificationStore : INotificationStore
             .Take(Math.Clamp(limit, 1, 200))
             .ToList();
     }
+
+    // --- Health Guardian ---
+
+    public async Task<IReadOnlyList<DeviceHealthCondition>> GetDeviceConditionsAsync(
+        Guid deviceId, CancellationToken cancellationToken = default) =>
+        await _db.DeviceHealthConditions
+            .Where(c => c.DeviceId == deviceId)
+            .ToListAsync(cancellationToken);
+
+    public async Task UpsertConditionAsync(
+        DeviceHealthCondition condition, CancellationToken cancellationToken = default)
+    {
+        var tracked = _db.ChangeTracker.Entries<DeviceHealthCondition>()
+            .Any(e => e.Entity.Id == condition.Id);
+        var exists = tracked || await _db.DeviceHealthConditions.AnyAsync(c => c.Id == condition.Id, cancellationToken);
+        if (!exists)
+        {
+            _db.DeviceHealthConditions.Add(condition);
+        }
+        else if (!tracked)
+        {
+            _db.DeviceHealthConditions.Update(condition);
+        }
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<bool> TryEnqueueHealthNotificationAsync(
+        HealthNotification notification, CancellationToken cancellationToken = default)
+    {
+        _db.HealthNotifications.Add(notification);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            _db.Entry(notification).State = EntityState.Detached;
+            return false;
+        }
+    }
+
+    public async Task<IReadOnlyList<HealthNotification>> GetDueHealthNotificationsAsync(
+        DateTimeOffset now, int batchSize, CancellationToken cancellationToken = default)
+    {
+        var pending = await _db.HealthNotifications
+            .Where(n => n.Status == HealthNotificationStatus.Pending)
+            .ToListAsync(cancellationToken);
+        return pending
+            .Where(n => n.NextAttemptAt == null || n.NextAttemptAt <= now)
+            .OrderBy(n => n.OccurredAt)
+            .Take(batchSize)
+            .ToList();
+    }
+
+    public async Task SaveHealthNotificationAsync(
+        HealthNotification notification, CancellationToken cancellationToken = default)
+    {
+        _db.HealthNotifications.Update(notification);
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<string?> GetDeviceNameAsync(Guid deviceId, CancellationToken cancellationToken = default) =>
+        await _db.Devices.Where(d => d.Id == deviceId).Select(d => d.Name).FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<DeviceHealthCondition>> GetActiveConditionsAsync(
+        Guid householdId, CancellationToken cancellationToken = default) =>
+        await _db.DeviceHealthConditions
+            .Where(c => c.HouseholdId == householdId && c.Active)
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<Guid>> GetHouseholdsWithActiveConditionsAsync(
+        CancellationToken cancellationToken = default) =>
+        await _db.DeviceHealthConditions
+            .Where(c => c.Active)
+            .Select(c => c.HouseholdId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<HealthAttention>> GetHealthAttentionAsync(
+        Guid householdId, CancellationToken cancellationToken = default)
+    {
+        var rows = await (
+            from c in _db.DeviceHealthConditions
+            where c.HouseholdId == householdId && c.Active
+            join d in _db.Devices on c.DeviceId equals d.Id into dj
+            from d in dj.DefaultIfEmpty()
+            select new
+            {
+                c.DeviceId,
+                DeviceName = d != null ? d.Name : "Unknown device",
+                c.Kind,
+                c.Since,
+                c.LastSampleAt,
+            }).ToListAsync(cancellationToken);
+
+        return rows
+            .OrderByDescending(r => r.Since)
+            .Select(r => new HealthAttention(r.DeviceId, r.DeviceName, r.Kind, r.Since, r.LastSampleAt))
+            .ToList();
+    }
 }

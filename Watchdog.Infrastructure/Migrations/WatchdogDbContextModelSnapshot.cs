@@ -126,6 +126,57 @@ namespace Watchdog.Infrastructure.Migrations
                     b.ToTable("devices", (string)null);
                 });
 
+            modelBuilder.Entity("Watchdog.Core.Domain.DeviceHealthCondition", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean")
+                        .HasColumnName("active");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("device_id");
+
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer")
+                        .HasColumnName("kind");
+
+                    b.Property<DateTimeOffset?>("LastNotifiedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("last_notified_at");
+
+                    b.Property<DateTimeOffset>("LastSampleAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("last_sample_at");
+
+                    b.Property<DateTimeOffset?>("ResolvedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("resolved_at");
+
+                    b.Property<DateTimeOffset>("Since")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("since");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId", "Kind")
+                        .IsUnique()
+                        .HasDatabaseName("ux_device_health_conditions_device_kind");
+
+                    b.HasIndex("HouseholdId", "Active")
+                        .HasDatabaseName("ix_device_health_conditions_household_active");
+
+                    b.ToTable("device_health_conditions", (string)null);
+                });
+
             modelBuilder.Entity("Watchdog.Core.Domain.DeviceMute", b =>
                 {
                     b.Property<Guid>("Id")
@@ -154,6 +205,80 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasDatabaseName("ux_device_mutes_household_device");
 
                     b.ToTable("device_mutes", (string)null);
+                });
+
+            modelBuilder.Entity("Watchdog.Core.Domain.HealthNotification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempt_count");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DedupeKey")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("dedupe_key");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("device_id");
+
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer")
+                        .HasColumnName("kind");
+
+                    b.Property<DateTimeOffset?>("NextAttemptAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<DateTimeOffset?>("SentAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("sent_at");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer")
+                        .HasColumnName("status");
+
+                    b.Property<string>("SuppressedReason")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("suppressed_reason");
+
+                    b.Property<int>("Transition")
+                        .HasColumnType("integer")
+                        .HasColumnName("transition");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DedupeKey")
+                        .IsUnique()
+                        .HasDatabaseName("ux_health_notifications_dedupe_key");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("HouseholdId");
+
+                    b.HasIndex("Status", "OccurredAt")
+                        .HasDatabaseName("ix_health_notifications_status_occurred");
+
+                    b.ToTable("health_notifications", (string)null);
                 });
 
             modelBuilder.Entity("Watchdog.Core.Domain.HealthSample", b =>
@@ -436,14 +561,26 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("household_id");
 
+                    b.Property<bool>("DeviceOfflineAlertsEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("device_offline_alerts_enabled");
+
                     b.Property<bool>("EmailAlertsEnabled")
                         .HasColumnType("boolean")
                         .HasColumnName("email_alerts_enabled");
+
+                    b.Property<int?>("LowBatteryThreshold")
+                        .HasColumnType("integer")
+                        .HasColumnName("low_battery_threshold");
 
                     b.Property<string>("MinEventTypesCsv")
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)")
                         .HasColumnName("min_event_types");
+
+                    b.Property<bool>("PoorSignalAlertsEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("poor_signal_alerts_enabled");
 
                     b.Property<TimeOnly?>("QuietHoursEnd")
                         .HasColumnType("time without time zone")
@@ -457,6 +594,10 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("quiet_hours_tz");
+
+                    b.Property<int?>("ReminderIntervalMinutes")
+                        .HasColumnType("integer")
+                        .HasColumnName("reminder_interval_minutes");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamptz")
@@ -838,7 +979,45 @@ namespace Watchdog.Infrastructure.Migrations
                     b.Navigation("Household");
                 });
 
+            modelBuilder.Entity("Watchdog.Core.Domain.DeviceHealthCondition", b =>
+                {
+                    b.HasOne("Watchdog.Core.Domain.Device", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Watchdog.Core.Domain.Household", "Household")
+                        .WithMany()
+                        .HasForeignKey("HouseholdId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
+
+                    b.Navigation("Household");
+                });
+
             modelBuilder.Entity("Watchdog.Core.Domain.DeviceMute", b =>
+                {
+                    b.HasOne("Watchdog.Core.Domain.Device", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Watchdog.Core.Domain.Household", "Household")
+                        .WithMany()
+                        .HasForeignKey("HouseholdId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
+
+                    b.Navigation("Household");
+                });
+
+            modelBuilder.Entity("Watchdog.Core.Domain.HealthNotification", b =>
                 {
                     b.HasOne("Watchdog.Core.Domain.Device", "Device")
                         .WithMany()

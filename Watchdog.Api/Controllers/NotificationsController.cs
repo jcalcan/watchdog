@@ -33,7 +33,11 @@ public sealed class NotificationsController : ControllerBase
         string? QuietHoursEnd,
         string? QuietHoursTimeZone,
         string[]? MinEventTypes,
-        string[]? MutedDeviceIds);
+        string[]? MutedDeviceIds,
+        bool DeviceOfflineAlertsEnabled,
+        int? LowBatteryThreshold,
+        bool PoorSignalAlertsEnabled,
+        int? ReminderIntervalMinutes);
 
     public sealed record PreferencesView(
         bool EmailAlertsEnabled,
@@ -41,7 +45,11 @@ public sealed class NotificationsController : ControllerBase
         string? QuietHoursEnd,
         string? QuietHoursTimeZone,
         string[] MinEventTypes,
-        string[] MutedDeviceIds);
+        string[] MutedDeviceIds,
+        bool DeviceOfflineAlertsEnabled,
+        int? LowBatteryThreshold,
+        bool PoorSignalAlertsEnabled,
+        int? ReminderIntervalMinutes);
 
     public sealed record NotificationView(
         Guid GroupId, string Status, string? SuppressedReason,
@@ -61,7 +69,11 @@ public sealed class NotificationsController : ControllerBase
             pref.QuietHoursEnd?.ToString("HH:mm"),
             pref.QuietHoursTimeZone,
             (NotificationService.ParseNotifiableTypes(pref) ?? new HashSet<string>()).ToArray(),
-            muted.Select(id => id.ToString()).ToArray()));
+            muted.Select(id => id.ToString()).ToArray(),
+            pref.DeviceOfflineAlertsEnabled,
+            pref.LowBatteryThreshold,
+            pref.PoorSignalAlertsEnabled,
+            pref.ReminderIntervalMinutes));
     }
 
     /// <summary>Updates the household's notification preferences + muted devices.</summary>
@@ -92,6 +104,21 @@ public sealed class NotificationsController : ControllerBase
                 statusCode: StatusCodes.Status400BadRequest);
         }
 
+        if (body.LowBatteryThreshold is { } t && (t < 1 || t > 100))
+        {
+            return Problem(
+                title: "Invalid low-battery threshold",
+                detail: "The low-battery threshold must be between 1 and 100, or omitted to disable.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+        if (body.ReminderIntervalMinutes is { } r && r < 0)
+        {
+            return Problem(
+                title: "Invalid reminder interval",
+                detail: "The reminder interval must be zero or more minutes.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
         var now = _clock.UtcNow;
         var csv = body.MinEventTypes is { Length: > 0 }
             ? string.Join(',', body.MinEventTypes.Where(t => !string.IsNullOrWhiteSpace(t)))
@@ -105,6 +132,10 @@ public sealed class NotificationsController : ControllerBase
             QuietHoursEnd = end,
             QuietHoursTimeZone = string.IsNullOrWhiteSpace(body.QuietHoursTimeZone) ? null : body.QuietHoursTimeZone,
             MinEventTypesCsv = csv,
+            DeviceOfflineAlertsEnabled = body.DeviceOfflineAlertsEnabled,
+            LowBatteryThreshold = body.LowBatteryThreshold,
+            PoorSignalAlertsEnabled = body.PoorSignalAlertsEnabled,
+            ReminderIntervalMinutes = body.ReminderIntervalMinutes is { } rm && rm > 0 ? rm : null,
             UpdatedAt = now,
         }, cancellationToken);
 
@@ -118,6 +149,21 @@ public sealed class NotificationsController : ControllerBase
         await _store.SetMutedDevicesAsync(_current.HouseholdId, muteIds, now, cancellationToken);
 
         return await Get(cancellationToken);
+    }
+
+    public sealed record HealthAttentionDto(
+        Guid DeviceId, string DeviceName, string Reason, DateTimeOffset Since, DateTimeOffset LastSampleAt);
+
+    /// <summary>
+    /// Devices currently needing attention: one entry per active health condition
+    /// with the reason, since when, and last sample time. Safe fields only.
+    /// </summary>
+    [HttpGet("health-summary")]
+    public async Task<IActionResult> HealthSummary(CancellationToken cancellationToken)
+    {
+        var rows = await _store.GetHealthAttentionAsync(_current.HouseholdId, cancellationToken);
+        return Ok(rows.Select(r => new HealthAttentionDto(
+            r.DeviceId, r.DeviceName, HealthGuardian.KindLabel(r.Kind), r.Since, r.LastSampleAt)));
     }
 
     /// <summary>Recent notification outcomes (sent/suppressed/failed) for the history view.</summary>

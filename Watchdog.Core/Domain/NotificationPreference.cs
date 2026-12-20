@@ -32,6 +32,27 @@ public class NotificationPreference
     /// </summary>
     public string? MinEventTypesCsv { get; set; }
 
+    // --- Health Guardian preferences ---
+
+    /// <summary>Send a notification when a device goes offline (and recovers).</summary>
+    public bool DeviceOfflineAlertsEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Battery % at or below which a low-battery notification fires. Null disables
+    /// low-battery alerts. Only ever evaluated against a real (non-null) battery
+    /// reading, so line-powered devices never trigger it.
+    /// </summary>
+    public int? LowBatteryThreshold { get; set; } = 20;
+
+    /// <summary>Send a notification when a device's signal becomes poor (and improves).</summary>
+    public bool PoorSignalAlertsEnabled { get; set; }
+
+    /// <summary>
+    /// Minutes between repeat reminders while a condition persists. Null (or 0)
+    /// means no reminders — one notification per transition only.
+    /// </summary>
+    public int? ReminderIntervalMinutes { get; set; }
+
     public DateTimeOffset UpdatedAt { get; set; }
 
     // Navigation

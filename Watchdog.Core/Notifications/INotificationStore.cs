@@ -60,4 +60,53 @@ public interface INotificationStore
     /// <summary>Lists recent notifications for a household (for the settings/history view).</summary>
     Task<IReadOnlyList<IncidentNotification>> GetRecentNotificationsAsync(
         Guid householdId, int limit, CancellationToken cancellationToken = default);
+
+    // --- Health Guardian ---
+
+    /// <summary>Returns the device's current health-condition rows (all kinds).</summary>
+    Task<IReadOnlyList<DeviceHealthCondition>> GetDeviceConditionsAsync(
+        Guid deviceId, CancellationToken cancellationToken = default);
+
+    /// <summary>Inserts or updates a device health-condition row.</summary>
+    Task UpsertConditionAsync(DeviceHealthCondition condition, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Enqueues a health notification. Returns true if inserted, false if a row
+    /// with the same dedupe key already existed (UNIQUE), so duplicate webhook,
+    /// repeated polling, and retries never enqueue twice.
+    /// </summary>
+    Task<bool> TryEnqueueHealthNotificationAsync(
+        HealthNotification notification, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns Pending health notifications whose backoff has elapsed, oldest first.</summary>
+    Task<IReadOnlyList<HealthNotification>> GetDueHealthNotificationsAsync(
+        DateTimeOffset now, int batchSize, CancellationToken cancellationToken = default);
+
+    /// <summary>Persists changes to a tracked health notification row.</summary>
+    Task SaveHealthNotificationAsync(HealthNotification notification, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the device name (for building a safe notification label), or null.</summary>
+    Task<string?> GetDeviceNameAsync(Guid deviceId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the active (unresolved) conditions for a household (attention summary).</summary>
+    Task<IReadOnlyList<DeviceHealthCondition>> GetActiveConditionsAsync(
+        Guid householdId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns the distinct household ids that currently have an active condition.</summary>
+    Task<IReadOnlyList<Guid>> GetHouseholdsWithActiveConditionsAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the household's attention summary: one entry per active condition
+    /// (device name, reason label, since, last sample time). Safe fields only.
+    /// </summary>
+    Task<IReadOnlyList<HealthAttention>> GetHealthAttentionAsync(
+        Guid householdId, CancellationToken cancellationToken = default);
 }
+
+/// <summary>Attention-summary row (safe fields only; device name, not Ring id).</summary>
+public sealed record HealthAttention(
+    Guid DeviceId,
+    string DeviceName,
+    HealthConditionKind Kind,
+    DateTimeOffset Since,
+    DateTimeOffset LastSampleAt);

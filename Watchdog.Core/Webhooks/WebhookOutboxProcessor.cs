@@ -22,13 +22,18 @@ public sealed class WebhookOutboxProcessor
 {
     private readonly IWebhookStore _store;
     private readonly IClock _clock;
+    private readonly Watchdog.Core.Notifications.HealthTransitionDetector _health;
     private readonly ILogger<WebhookOutboxProcessor> _logger;
 
     public WebhookOutboxProcessor(
-        IWebhookStore store, IClock clock, ILogger<WebhookOutboxProcessor> logger)
+        IWebhookStore store,
+        IClock clock,
+        Watchdog.Core.Notifications.HealthTransitionDetector health,
+        ILogger<WebhookOutboxProcessor> logger)
     {
         _store = store;
         _clock = clock;
+        _health = health;
         _logger = logger;
     }
 
@@ -153,6 +158,17 @@ public sealed class WebhookOutboxProcessor
                 }
 
                 await _store.SaveChangesAsync(cancellationToken);
+
+                // Health Guardian: an online/offline webhook is a health reading too.
+                // Only the online dimension is known here (battery/signal null ->
+                // never alters those conditions). Idempotent via the condition row.
+                if (device is not null && evt.HouseholdId is { } householdId)
+                {
+                    await _health.ApplyAsync(
+                        householdId,
+                        new Watchdog.Core.Notifications.HealthReading(device.Id, online, null, null, eventAt),
+                        cancellationToken);
+                }
                 break;
             }
 

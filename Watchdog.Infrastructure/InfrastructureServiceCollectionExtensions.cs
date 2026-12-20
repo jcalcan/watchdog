@@ -158,9 +158,12 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<INotificationStore, EfNotificationStore>();
         services.AddSingleton(new NotificationDispatcherOptions { DashboardUrl = dashboardUrl });
         services.AddScoped<IncidentNotificationDispatcher>();
+        services.AddScoped<HealthTransitionDetector>();
+        services.AddScoped<HealthNotificationDispatcher>();
         if (runDispatcher)
         {
             services.AddHostedService<IncidentNotificationHostedService>();
+            services.AddHostedService<HealthNotificationHostedService>();
         }
         return services;
     }

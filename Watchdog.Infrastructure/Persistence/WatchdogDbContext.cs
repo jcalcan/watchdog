@@ -34,6 +34,8 @@ public class WatchdogDbContext : DbContext
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
     public DbSet<DeviceMute> DeviceMutes => Set<DeviceMute>();
     public DbSet<IncidentNotification> IncidentNotifications => Set<IncidentNotification>();
+    public DbSet<DeviceHealthCondition> DeviceHealthConditions => Set<DeviceHealthCondition>();
+    public DbSet<HealthNotification> HealthNotifications => Set<HealthNotification>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -61,5 +63,7 @@ public class WatchdogDbContext : DbContext
         modelBuilder.ApplyConfiguration(new NotificationPreferenceConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new DeviceMuteConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new IncidentNotificationConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new DeviceHealthConditionConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new HealthNotificationConfiguration(isNpgsql));
     }
 }

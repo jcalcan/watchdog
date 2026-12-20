@@ -37,6 +37,18 @@ public sealed record AlertPage(
     IReadOnlyList<AlertView> Alerts,
     string? NextCursor);
 
+/// <summary>
+/// One device currently needing attention: the device NAME (not Ring id), the
+/// condition reason label, since when, and the last honest sample time. Safe
+/// fields only.
+/// </summary>
+public sealed record HealthAttentionView(
+    Guid DeviceId,
+    string DeviceName,
+    string Reason,
+    DateTimeOffset Since,
+    DateTimeOffset LastSampleAt);
+
 /// <summary>A single health sample point for charting.</summary>
 public sealed record HealthSampleView(
     DateTimeOffset SampledAt,
