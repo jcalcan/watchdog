@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import DeviceList from './components/DeviceList'
 import DeviceHealthChart from './components/DeviceHealthChart'
+import AlertsFeed from './components/AlertsFeed'
 import Footer from './components/Footer'
 import SignIn from './screens/SignIn'
 import LinkScreen from './screens/LinkScreen'
@@ -137,6 +138,8 @@ function App() {
           onUnlinked={() => setLinkState(LinkState.Unlinked)}
         />
       )}
+
+      <AlertsFeed onSessionExpired={handleSessionExpired} />
 
       <main className="wd-main">
         <section className="wd-panel wd-panel-devices" aria-label="Devices">

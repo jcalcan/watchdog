@@ -83,17 +83,49 @@ export interface Device {
   latestSampledAt?: string | null;
 }
 
-/** Latest signal reading for a device, or null when none is available. */
+/**
+ * Latest signal reading for a device, or null when none is available. Ring
+ * reports signal strength as a qualitative STRING (e.g. "good"), not a number.
+ */
 export interface SignalReading {
   sampledAt: string;
-  value: number;
+  value: string;
 }
 
-/** History series for one device, as returned by the /history endpoint. */
+/**
+ * History series for one device, as returned by the /history endpoint. The
+ * signal series value is a categorical STRING (matches the backend SignalPoint),
+ * so the chart must not plot it as a numeric line.
+ */
 export interface DeviceHistory {
   battery: { sampledAt: string; batteryPercent: number }[];
   online: { sampledAt: string; online: boolean }[];
-  signal: { sampledAt: string; value: number }[];
+  signal: { sampledAt: string; value: string }[];
+}
+
+/** A single alert in the household feed (safe fields only; no Ring ids). */
+export interface Alert {
+  id: string;
+  deviceName: string;
+  eventType: string;
+  subType: string | null;
+  eventTimeUtc: string | null;
+  createdAt: string;
+  groupId: string;
+}
+
+/** A page of alerts plus an optional cursor for the next page. */
+export interface AlertPage {
+  alerts: Alert[];
+  nextCursor: string | null;
+}
+
+/** An incident group: alerts in one household within the 60s window. */
+export interface AlertGroup {
+  groupId: string;
+  /** The incident's newest alert time (used for ordering + the card header). */
+  latestAt: string;
+  alerts: Alert[];
 }
 
 /** The four link states the Link screen can render. */
@@ -311,6 +343,46 @@ export async function refreshDevices(signal?: AbortSignal): Promise<Device[]> {
 /** True when a device has been removed from the household. */
 export function isRemoved(device: Device): boolean {
   return device.removedAt != null;
+}
+
+// --- Alerts ---------------------------------------------------------------
+
+/**
+ * GET /api/alerts — the household's alerts newest-first. `limit` is bounded
+ * server-side; `cursor` is the opaque token from a prior page's nextCursor.
+ * Returns only safe fields (no Ring ids, payloads, tokens).
+ */
+export function fetchAlerts(
+  options?: { limit?: number; cursor?: string },
+  signal?: AbortSignal,
+): Promise<AlertPage> {
+  const params = new URLSearchParams();
+  if (options?.limit != null) params.set("limit", String(options.limit));
+  if (options?.cursor) params.set("cursor", options.cursor);
+  const query = params.toString();
+  return getJson<AlertPage>(`/api/alerts${query ? `?${query}` : ""}`, signal);
+}
+
+/**
+ * Groups a newest-first alert list into incident groups by groupId, preserving
+ * the individual alerts and the newest-first order. The backend already assigns
+ * groupId by the 60-second window; this only collapses the flat list for display
+ * without reordering or dropping any alert.
+ */
+export function groupAlerts(alerts: Alert[]): AlertGroup[] {
+  const groups: AlertGroup[] = [];
+  const byId = new Map<string, AlertGroup>();
+  for (const alert of alerts) {
+    let group = byId.get(alert.groupId);
+    if (!group) {
+      group = { groupId: alert.groupId, latestAt: alert.createdAt, alerts: [] };
+      byId.set(alert.groupId, group);
+      groups.push(group);
+    }
+    group.alerts.push(alert);
+    // alerts arrive newest-first, so the first one seen is the latest.
+  }
+  return groups;
 }
 
 /**
