@@ -345,6 +345,52 @@ export function isRemoved(device: Device): boolean {
   return device.removedAt != null;
 }
 
+// --- Notification settings -------------------------------------------------
+
+/** Household notification preferences (safe fields only). */
+export interface NotificationPreferences {
+  emailAlertsEnabled: boolean;
+  /** "HH:mm" or null. */
+  quietHoursStart: string | null;
+  quietHoursEnd: string | null;
+  /** IANA timezone id, or null. */
+  quietHoursTimeZone: string | null;
+  minEventTypes: string[];
+  mutedDeviceIds: string[];
+}
+
+/** GET /api/notifications — current preferences + muted devices. */
+export function fetchNotificationPreferences(
+  signal?: AbortSignal,
+): Promise<NotificationPreferences> {
+  return getJson<NotificationPreferences>("/api/notifications", signal);
+}
+
+/**
+ * PUT /api/notifications — save preferences. Mutating, so it echoes the wd_csrf
+ * cookie. Returns the saved preferences. A 400 (invalid time/timezone) surfaces
+ * as an Error; a 401 throws SessionExpiredError.
+ */
+export async function saveNotificationPreferences(
+  prefs: NotificationPreferences,
+): Promise<NotificationPreferences> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/notifications", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify(prefs),
+  });
+  if (!response.ok) {
+    if (response.status === 400) {
+      throw new Error(
+        "Those settings are not valid. Check the quiet-hours time and timezone.",
+      );
+    }
+    throw new Error(`Could not save settings: ${response.status}`);
+  }
+  return (await response.json()) as NotificationPreferences;
+}
+
 // --- Alerts ---------------------------------------------------------------
 
 /**

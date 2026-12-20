@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import DeviceList from './components/DeviceList'
 import DeviceHealthChart from './components/DeviceHealthChart'
 import AlertsFeed from './components/AlertsFeed'
+import NotificationSettings from './components/NotificationSettings'
 import AppShell from './components/AppShell'
 import StatCard from './components/StatCard'
 import StatusPill from './components/StatusPill'
@@ -211,6 +212,11 @@ function App() {
       <AlertsFeed
         onSessionExpired={handleSessionExpired}
         onAlertsChange={handleAlertsChange}
+      />
+
+      <NotificationSettings
+        devices={devices ?? []}
+        onSessionExpired={handleSessionExpired}
       />
 
       <div className="wd-grid-2">

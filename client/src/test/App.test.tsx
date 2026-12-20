@@ -42,6 +42,15 @@ describe('App dashboard shell', () => {
           ],
           nextCursor: null,
         }),
+      '/api/notifications': () =>
+        json({
+          emailAlertsEnabled: true,
+          quietHoursStart: null,
+          quietHoursEnd: null,
+          quietHoursTimeZone: null,
+          minEventTypes: [],
+          mutedDeviceIds: [],
+        }),
     })
 
     render(<App />)

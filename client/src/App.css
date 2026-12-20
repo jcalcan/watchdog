@@ -405,6 +405,53 @@
   margin-top: var(--wd-space-3);
 }
 
+/* --- Notification settings ------------------------------------------------- */
+.wd-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wd-space-5);
+}
+.wd-settings-group {
+  border: 1px solid var(--wd-border);
+  border-radius: var(--wd-radius);
+  padding: var(--wd-space-4);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--wd-space-2);
+}
+.wd-settings-group legend {
+  font-size: var(--wd-fs-sm);
+  font-weight: 650;
+  color: var(--wd-ink-900);
+  padding: 0 var(--wd-space-2);
+}
+.wd-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: var(--wd-space-2);
+  min-height: 44px;
+}
+.wd-toggle-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--wd-brand);
+}
+.wd-quiet-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wd-space-3);
+}
+.wd-quiet-row .wd-field {
+  flex: 1;
+  min-width: 120px;
+}
+.wd-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--wd-space-1) var(--wd-space-4);
+}
+
 /* --- Footer ---------------------------------------------------------------- */
 .wd-footer {
   border-top: 1px solid var(--wd-border);
