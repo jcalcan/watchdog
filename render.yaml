@@ -68,6 +68,14 @@ services:
         sync: false
       - key: EMAIL_FROM_NAME
         sync: false
+      # --- Web Push VAPID (names only; generate one key pair, set in dashboard).
+      # Unset = push unavailable, email still works. ---
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT        # mailto: or https: contact URI
+        sync: false
 
 databases:
   - name: watchdog-staging-db

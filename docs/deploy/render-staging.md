@@ -70,6 +70,8 @@ here creates Ring credentials or makes live Ring calls.
 | `AWS_REGION`                                  | SES region (read by the AWS SDK)        | no                |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | least-privilege SES IAM user            | **yes**           |
 | `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME`      | verified SES From identity + name       | yes               |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`      | Web Push VAPID key pair (optional)      | private: **yes**  |
+| `VAPID_SUBJECT`                               | `mailto:`/`https:` contact (optional)   | no                |
 
 ### Least-privilege SES IAM policy (watchdogforring.com — no account/keys created here)
 
@@ -111,6 +113,16 @@ to `ses:SendRawEmail` or `*`. The domain must finish DKIM verification, and the
 account must be out of the SES sandbox to email arbitrary recipients (in the
 sandbox, each recipient must also be verified). `EMAIL_FROM_ADDRESS` must be set
 to `login@watchdogforring.com` and `AWS_REGION` to `us-east-1`.
+
+### Web Push (VAPID) setup
+
+Optional. Without these vars the dashboard shows push unavailable and email
+alerts keep working. Generate ONE key pair once (rotating invalidates existing
+subscriptions), e.g. `npx web-push generate-vapid-keys`, then set in Render:
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (secret, never commit), and
+`VAPID_SUBJECT=mailto:you@example.com`. Redeploy, then enable phone alerts in
+dashboard Notification settings. iOS Safari requires adding Watchdog to the
+Home Screen first.
 
 ## Expected monthly cost (staging, approximate — confirm current Render pricing)
 
