@@ -4,6 +4,8 @@ import DeviceHealthChart from './components/DeviceHealthChart'
 import AlertsFeed from './components/AlertsFeed'
 import NotificationSettings from './components/NotificationSettings'
 import HealthAttention from './components/HealthAttention'
+import SnoozeBar from './components/SnoozeBar'
+import IncidentVault from './components/IncidentVault'
 import AppShell from './components/AppShell'
 import StatCard from './components/StatCard'
 import StatusPill from './components/StatusPill'
@@ -210,12 +212,16 @@ function App() {
         />
       )}
 
+      <SnoozeBar devices={devices ?? []} onSessionExpired={handleSessionExpired} />
+
       <AlertsFeed
         onSessionExpired={handleSessionExpired}
         onAlertsChange={handleAlertsChange}
       />
 
       <HealthAttention onSessionExpired={handleSessionExpired} />
+
+      <IncidentVault devices={devices ?? []} onSessionExpired={handleSessionExpired} />
 
       <NotificationSettings
         devices={devices ?? []}

@@ -42,6 +42,8 @@ describe('App dashboard shell', () => {
           ],
           nextCursor: null,
         }),
+      '/api/notifications/snoozes': () => json([]),
+      '/api/vault/incidents': () => json([]),
       '/api/notifications/health-summary': () =>
         json([{ deviceId: 'd1', deviceName: 'Backdoor', reason: 'Poor signal', since: today, lastSampleAt: today }]),
       '/api/notifications': () =>

@@ -544,3 +544,158 @@ export function fetchDeviceHistory(
   }`;
   return getJson<DeviceHistory>(path, signal);
 }
+
+// --- Snooze controls --------------------------------------------------------
+
+/** One active snooze window. deviceId null = silence all devices. */
+export interface Snooze {
+  deviceId: string | null;
+  deviceName: string | null;
+  startsAt: string;
+  endsAt: string;
+}
+
+/** GET /api/notifications/snoozes — currently-active snoozes. */
+export function fetchSnoozes(signal?: AbortSignal): Promise<Snooze[]> {
+  return getJson<Snooze[]>("/api/notifications/snoozes", signal);
+}
+
+/**
+ * POST /api/notifications/snoozes — start/replace a snooze (deviceId null
+ * silences all). Duration bounded server-side to 1..1440 minutes.
+ */
+export async function startSnooze(
+  deviceId: string | null,
+  durationMinutes: number,
+): Promise<Snooze[]> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/notifications/snoozes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify({ deviceId, durationMinutes }),
+  });
+  if (!response.ok) throw new Error(`Could not start snooze: ${response.status}`);
+  return (await response.json()) as Snooze[];
+}
+
+/** DELETE /api/notifications/snoozes — resume now for a scope. */
+export async function cancelSnooze(deviceId: string | null): Promise<Snooze[]> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const query = deviceId ? `?deviceId=${encodeURIComponent(deviceId)}` : "";
+  const response = await request(`/api/notifications/snoozes${query}`, {
+    method: "DELETE",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (!response.ok) throw new Error(`Could not resume alerts: ${response.status}`);
+  return (await response.json()) as Snooze[];
+}
+
+// --- Incident Vault -----------------------------------------------------------
+
+export interface IncidentSummary {
+  groupId: string;
+  startedAt: string;
+  endedAt: string;
+  eventCount: number;
+  deviceNames: string[];
+  eventTypes: string[];
+  notificationStatus: string | null;
+  suppressedReason: string | null;
+}
+
+export interface IncidentTimelineEntry {
+  at: string;
+  kind: string;
+  title: string;
+  detail: string | null;
+  deviceName: string | null;
+}
+
+export interface IncidentDetail {
+  groupId: string;
+  startedAt: string;
+  endedAt: string;
+  alerts: Alert[];
+  timeline: IncidentTimelineEntry[];
+  notificationStatus: string | null;
+  suppressedReason: string | null;
+  notificationSentAt: string | null;
+  mediaNote: string;
+}
+
+export interface IncidentFilter {
+  deviceId?: string;
+  eventType?: string;
+  from?: string;
+  to?: string;
+  q?: string;
+  limit?: number;
+}
+
+/** GET /api/vault/incidents — filtered incident list, newest first. */
+export function fetchIncidents(
+  filter: IncidentFilter = {},
+  signal?: AbortSignal,
+): Promise<IncidentSummary[]> {
+  const params = new URLSearchParams();
+  if (filter.deviceId) params.set("deviceId", filter.deviceId);
+  if (filter.eventType) params.set("eventType", filter.eventType);
+  if (filter.from) params.set("from", filter.from);
+  if (filter.to) params.set("to", filter.to);
+  if (filter.q) params.set("q", filter.q);
+  if (filter.limit != null) params.set("limit", String(filter.limit));
+  const query = params.toString();
+  return getJson<IncidentSummary[]>(
+    `/api/vault/incidents${query ? `?${query}` : ""}`,
+    signal,
+  );
+}
+
+/** GET /api/vault/incidents/{id} — one incident's timeline detail. */
+export function fetchIncidentDetail(
+  groupId: string,
+  signal?: AbortSignal,
+): Promise<IncidentDetail> {
+  return getJson<IncidentDetail>(
+    `/api/vault/incidents/${encodeURIComponent(groupId)}`,
+    signal,
+  );
+}
+
+/** Downloads the incident export (JSON or CSV) with session cookies attached. */
+export async function downloadIncidentExport(
+  groupId: string,
+  format: "json" | "csv",
+): Promise<void> {
+  const response = await request(
+    `/api/vault/incidents/${encodeURIComponent(groupId)}/export?format=${format}`,
+  );
+  if (!response.ok) throw new Error(`Export failed: ${response.status}`);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `watchdog-incident.${format}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Plain-text shareable summary of an incident (safe fields only). */
+export function incidentSummaryText(detail: IncidentDetail): string {
+  const lines = [
+    `Watchdog incident ${new Date(detail.startedAt).toLocaleString()}`,
+    `${detail.alerts.length} event${detail.alerts.length === 1 ? "" : "s"}: ${[
+      ...new Set(detail.alerts.map((a) => a.deviceName)),
+    ].join(", ")}`,
+  ];
+  for (const t of detail.timeline) {
+    lines.push(
+      `${new Date(t.at).toLocaleString()} — ${t.title}${t.detail ? ` (${t.detail})` : ""}`,
+    );
+  }
+  lines.push(detail.mediaNote);
+  lines.push("Watchdog is an independent project and is not endorsed by Ring.");
+  return lines.join("\n");
+}
