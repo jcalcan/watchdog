@@ -3,6 +3,7 @@ import DeviceList from './components/DeviceList'
 import DeviceHealthChart from './components/DeviceHealthChart'
 import AlertsFeed from './components/AlertsFeed'
 import NotificationSettings from './components/NotificationSettings'
+import HealthAttention from './components/HealthAttention'
 import AppShell from './components/AppShell'
 import StatCard from './components/StatCard'
 import StatusPill from './components/StatusPill'
@@ -213,6 +214,8 @@ function App() {
         onSessionExpired={handleSessionExpired}
         onAlertsChange={handleAlertsChange}
       />
+
+      <HealthAttention onSessionExpired={handleSessionExpired} />
 
       <NotificationSettings
         devices={devices ?? []}

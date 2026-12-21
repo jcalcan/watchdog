@@ -81,6 +81,23 @@ export interface Device {
   latestSignalStrength?: string | null;
   /** ISO timestamp of the newest health sample; null when none exists. */
   latestSampledAt?: string | null;
+  /** Active health conditions (badges), regardless of quiet hours/mutes. */
+  attention?: DeviceAttention[];
+}
+
+export interface DeviceAttention {
+  kind: string;
+  reason: string;
+  since: string;
+  lastSampleAt: string;
+}
+
+export interface HealthAttention {
+  deviceId: string;
+  deviceName: string;
+  reason: string;
+  since: string;
+  lastSampleAt: string;
 }
 
 /**
@@ -350,6 +367,7 @@ export function isRemoved(device: Device): boolean {
 /** Household notification preferences (safe fields only). */
 export interface NotificationPreferences {
   emailAlertsEnabled: boolean;
+  pushAlertsEnabled: boolean;
   /** "HH:mm" or null. */
   quietHoursStart: string | null;
   quietHoursEnd: string | null;
@@ -357,6 +375,44 @@ export interface NotificationPreferences {
   quietHoursTimeZone: string | null;
   minEventTypes: string[];
   mutedDeviceIds: string[];
+  deviceOfflineAlertsEnabled: boolean;
+  lowBatteryThreshold: number | null;
+  poorSignalAlertsEnabled: boolean;
+  reminderIntervalMinutes: number | null;
+}
+
+export interface PushConfig {
+  configured: boolean;
+  publicKey: string | null;
+  subscriptionCount: number;
+}
+
+export function fetchPushConfig(signal?: AbortSignal): Promise<PushConfig> {
+  return getJson<PushConfig>("/api/push/config", signal);
+}
+
+export async function savePushSubscription(sub: PushSubscriptionJSON): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/push/subscriptions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify({ endpoint: sub.endpoint, keys: sub.keys }),
+  });
+  if (!response.ok) throw new Error(`Could not save push subscription: ${response.status}`);
+}
+
+export async function deletePushSubscription(endpoint: string): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/push/subscriptions", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify({ endpoint }),
+  });
+  if (!response.ok) throw new Error(`Could not remove push subscription: ${response.status}`);
+}
+
+export function fetchHealthAttention(signal?: AbortSignal): Promise<HealthAttention[]> {
+  return getJson<HealthAttention[]>("/api/notifications/health-summary", signal);
 }
 
 /** GET /api/notifications — current preferences + muted devices. */

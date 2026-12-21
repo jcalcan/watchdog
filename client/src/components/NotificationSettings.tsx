@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { currentPushState, disablePush, enablePush, type PushState } from '../push'
 import {
   fetchNotificationPreferences,
   isSessionExpired,
@@ -33,6 +34,32 @@ export function NotificationSettings({ devices, onSessionExpired }: Notification
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [pushState, setPushState] = useState<PushState | 'loading'>('loading')
+  const [pushBusy, setPushBusy] = useState(false)
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null)
+
+  useEffect(() => {
+    currentPushState().then(setPushState).catch(() => setPushState('unconfigured'))
+    const handler = (e: Event) => {
+      e.preventDefault()
+      setInstallPrompt(e as unknown as { prompt: () => Promise<void> })
+    }
+    window.addEventListener('beforeinstallprompt', handler)
+    return () => window.removeEventListener('beforeinstallprompt', handler)
+  }, [])
+
+  async function handlePushToggle() {
+    setPushBusy(true)
+    setError(null)
+    try {
+      setPushState(pushState === 'subscribed' ? await disablePush() : await enablePush())
+    } catch (err: unknown) {
+      if (isSessionExpired(err)) { onSessionExpired(); return }
+      setError(err instanceof Error ? err.message : 'Could not change phone alerts.')
+    } finally {
+      setPushBusy(false)
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController()
@@ -125,6 +152,94 @@ export function NotificationSettings({ devices, onSessionExpired }: Notification
             <span>Email me one summary per incident</span>
           </label>
 
+          <label className="wd-toggle-row">
+            <input
+              type="checkbox"
+              checked={prefs.pushAlertsEnabled}
+              onChange={(e) => update({ pushAlertsEnabled: e.target.checked })}
+            />
+            <span>Phone alerts (web push) for incidents and health</span>
+          </label>
+
+          <fieldset className="wd-settings-group">
+            <legend>Phone alerts on this device</legend>
+            {pushState === 'loading' ? (
+              <p className="wd-state-sub">Checking phone alert support…</p>
+            ) : pushState === 'unconfigured' ? (
+              <p className="wd-state-sub">
+                Phone alerts are not configured on the server yet. Email alerts still work.
+              </p>
+            ) : pushState === 'ios-install' ? (
+              <p className="wd-state-sub">
+                On iPhone or iPad, add Watchdog to your Home Screen first (Share, then
+                Add to Home Screen), open it from there, then enable phone alerts.
+              </p>
+            ) : pushState === 'unsupported' ? (
+              <p className="wd-state-sub">This browser does not support web push notifications.</p>
+            ) : pushState === 'denied' ? (
+              <p className="wd-state-sub">
+                Notifications are blocked for this site in your browser settings. Allow them, then retry.
+              </p>
+            ) : (
+              <div className="wd-push-row">
+                <span className="wd-state-sub">
+                  {pushState === 'subscribed'
+                    ? 'Phone alerts are on for this device.'
+                    : 'Get one phone alert per incident instead of repeated Ring alerts.'}
+                </span>
+                <button
+                  type="button"
+                  className="wd-btn wd-btn-primary"
+                  disabled={pushBusy}
+                  onClick={handlePushToggle}
+                >
+                  {pushBusy ? 'Working…' : pushState === 'subscribed' ? 'Turn off on this device' : 'Enable phone alerts'}
+                </button>
+                {installPrompt ? (
+                  <button
+                    type="button"
+                    className="wd-btn"
+                    onClick={() => { void installPrompt.prompt() }}
+                  >
+                    Install Watchdog app
+                  </button>
+                ) : null}
+              </div>
+            )}
+          </fieldset>
+
+          <fieldset className="wd-settings-group">
+            <legend>Health alerts</legend>
+            <div className="wd-checks">
+              <label className="wd-toggle-row">
+                <input type="checkbox" checked={prefs.deviceOfflineAlertsEnabled}
+                  onChange={(e) => update({ deviceOfflineAlertsEnabled: e.target.checked })} />
+                <span>Device offline</span>
+              </label>
+              <label className="wd-toggle-row">
+                <input type="checkbox" checked={prefs.poorSignalAlertsEnabled}
+                  onChange={(e) => update({ poorSignalAlertsEnabled: e.target.checked })} />
+                <span>Poor signal</span>
+              </label>
+              <label className="wd-field">
+                <span>Low battery threshold %</span>
+                <input type="number" min={1} max={100} placeholder="20"
+                  value={prefs.lowBatteryThreshold ?? ''}
+                  onChange={(e) => update({ lowBatteryThreshold: e.target.value ? Number(e.target.value) : null })} />
+              </label>
+              <label className="wd-field">
+                <span>Reminder interval minutes</span>
+                <input type="number" min={0} placeholder="Off"
+                  value={prefs.reminderIntervalMinutes ?? ''}
+                  onChange={(e) => update({ reminderIntervalMinutes: e.target.value ? Number(e.target.value) : null })} />
+              </label>
+            </div>
+            <p className="wd-state-sub">
+              Quiet hours and muted devices silence delivery, but health conditions still
+              show on the dashboard.
+            </p>
+          </fieldset>
+
           <fieldset className="wd-settings-group">
             <legend>Quiet hours</legend>
             <div className="wd-quiet-row">
@@ -159,7 +274,7 @@ export function NotificationSettings({ devices, onSessionExpired }: Notification
               </label>
             </div>
             <p className="wd-state-sub">
-              During quiet hours, incidents are recorded but no email is sent.
+              During quiet hours, incidents are recorded but no email or phone alert is sent.
             </p>
           </fieldset>
 

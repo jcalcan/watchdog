@@ -492,3 +492,7 @@
     display: none;
   }
 }
+
+.wd-attention-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--wd-space-2); }
+.wd-attention-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wd-space-2); }
+.wd-push-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wd-space-3); }

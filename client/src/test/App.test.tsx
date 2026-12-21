@@ -32,7 +32,7 @@ describe('App dashboard shell', () => {
       '/api/ring/link-status': () => json({ state: 'claimed', linkedAt: today, unlinkedAt: null }),
       '/api/devices': () =>
         json([
-          { id: 'd1', ringDeviceId: 'r1', name: 'Backdoor', kind: null, powerType: 2, lastOnlineState: true, lastSeenAt: today, latestBatteryPercent: null, removedAt: null, latestSignalStrength: 'good', latestSampledAt: today },
+          { id: 'd1', ringDeviceId: 'r1', name: 'Backdoor', kind: null, powerType: 2, lastOnlineState: true, lastSeenAt: today, latestBatteryPercent: null, removedAt: null, latestSignalStrength: 'poor', latestSampledAt: today, attention: [{ kind: 'PoorSignal', reason: 'Poor signal', since: today, lastSampleAt: today }] },
           { id: 'd2', ringDeviceId: 'r2', name: 'Indoor cam', kind: null, powerType: 2, lastOnlineState: false, lastSeenAt: today, latestBatteryPercent: null, removedAt: null, latestSignalStrength: 'good', latestSampledAt: today },
         ]),
       '/api/alerts': () =>
@@ -42,9 +42,16 @@ describe('App dashboard shell', () => {
           ],
           nextCursor: null,
         }),
+      '/api/notifications/health-summary': () =>
+        json([{ deviceId: 'd1', deviceName: 'Backdoor', reason: 'Poor signal', since: today, lastSampleAt: today }]),
       '/api/notifications': () =>
         json({
           emailAlertsEnabled: true,
+          pushAlertsEnabled: true,
+          deviceOfflineAlertsEnabled: true,
+          lowBatteryThreshold: 20,
+          poorSignalAlertsEnabled: false,
+          reminderIntervalMinutes: null,
           quietHoursStart: null,
           quietHoursEnd: null,
           quietHoursTimeZone: null,
@@ -67,6 +74,10 @@ describe('App dashboard shell', () => {
     await waitFor(() => expect(screen.getByText('1/2')).toBeInTheDocument())
     expect(screen.getByText('Alerts today')).toBeInTheDocument()
     expect(screen.getByText('Incidents today')).toBeInTheDocument()
+
+    // Health attention summary + device badge surface poor signal.
+    expect(await screen.findByText('Needs attention')).toBeInTheDocument()
+    expect(screen.getAllByText('Poor signal').length).toBeGreaterThanOrEqual(2)
 
     // Footer disclaimer always present.
     expect(screen.getByText(/independent project and is not endorsed by Ring/i)).toBeInTheDocument()

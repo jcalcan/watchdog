@@ -42,6 +42,9 @@ export function DeviceCard({ device, selected, onSelect }: DeviceCardProps) {
         <span className="wd-device-card-name">
           {device.name}
           {removed ? <StatusPill tone="warn">Removed</StatusPill> : null}
+          {(device.attention ?? []).map((a) => (
+            <StatusPill key={a.kind} tone="warn">{a.reason}</StatusPill>
+          ))}
         </span>
         <StatusPill tone={tone} dot>
           {onlineText}

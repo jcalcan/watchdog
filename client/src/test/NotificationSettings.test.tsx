@@ -2,6 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import NotificationSettings from '../components/NotificationSettings'
+
+vi.mock('../push', () => ({
+  currentPushState: vi.fn(async () => 'unconfigured'),
+  enablePush: vi.fn(async () => 'subscribed'),
+  disablePush: vi.fn(async () => 'unsubscribed'),
+}))
 import { PowerType, type Device, type NotificationPreferences } from '../api/watchdog'
 
 function json(body: unknown, status = 200): Response {
@@ -13,11 +19,16 @@ function json(body: unknown, status = 200): Response {
 
 const defaultPrefs: NotificationPreferences = {
   emailAlertsEnabled: true,
+  pushAlertsEnabled: true,
   quietHoursStart: null,
   quietHoursEnd: null,
   quietHoursTimeZone: null,
   minEventTypes: [],
   mutedDeviceIds: [],
+  deviceOfflineAlertsEnabled: true,
+  lowBatteryThreshold: 20,
+  poorSignalAlertsEnabled: false,
+  reminderIntervalMinutes: null,
 }
 
 const device: Device = {
@@ -51,6 +62,10 @@ describe('NotificationSettings', () => {
     expect(screen.getByDisplayValue('22:00')).toBeInTheDocument()
     expect(screen.getByDisplayValue('07:00')).toBeInTheDocument()
     expect(screen.getByText('Backdoor')).toBeInTheDocument()
+    // Push unconfigured on server: honest unavailable note, email still works.
+    expect(await screen.findByText(/not configured on the server yet/i)).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /phone alerts \(web push\)/i })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /poor signal/i })).not.toBeChecked()
   })
 
   it('saves edited preferences with the CSRF header and shows a saved state', async () => {
