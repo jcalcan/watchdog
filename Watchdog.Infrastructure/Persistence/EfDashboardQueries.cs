@@ -484,6 +484,34 @@ public sealed class EfDashboardQueries : IDashboardQueries
                 DeliveryDetail(push.Status.ToString(), null, push.SentAt), null));
         }
 
+        var mediaRows = await _db.IncidentMedia.AsNoTracking().Include(m => m.Device)
+            .Where(m => m.HouseholdId == householdId && m.GroupId == groupId)
+            .ToListAsync(cancellationToken);
+        var media = mediaRows
+            .OrderBy(m => m.EventAt).ThenBy(m => m.Kind)
+            .Select(m => new IncidentMediaView(
+                m.Id,
+                m.Kind.ToString().ToLowerInvariant(),
+                m.Status.ToString().ToLowerInvariant(),
+                m.UnavailableReason,
+                m.Device?.Name ?? deviceNames.GetValueOrDefault(m.DeviceId, "Unknown device"),
+                m.EventAt, m.ContentType, m.FileName, m.SizeBytes, m.Sha256,
+                m.MediaTimestampAt, m.MediaDurationMs, m.AttemptCount,
+                m.Status == IncidentMediaStatus.Pending ? m.NextAttemptAt : null,
+                m.FetchedAt, m.ExpiresAt))
+            .ToList();
+        var hasCameraEvent = alerts.Any(a =>
+            Watchdog.Core.Vault.IncidentMediaPolicy.IsCameraEvent(a.EventType, a.SubType));
+        var mediaNote = !hasCameraEvent
+            ? "Sensor-only incident: timeline only. Contact sensors have no camera, so there is no photo or video to attach."
+            : media.Count == 0
+                ? "Camera media was not captured for this incident yet. Use Fetch media to request the snapshot and clip from Ring."
+                : media.Any(m => m.Status == "ready")
+                    ? "Snapshot and clip are stored in Watchdog and included in the report package."
+                    : media.Any(m => m.Status == "pending")
+                        ? "Camera media is pending while Ring finishes recording and processing."
+                        : "Camera media is unavailable for this incident. The reason is shown with each item.";
+
         return new IncidentDetailView(
             groupId, started, ended,
             alerts.Select(a => new AlertView(
@@ -492,7 +520,8 @@ public sealed class EfDashboardQueries : IDashboardQueries
             notification?.Status.ToString().ToLowerInvariant(),
             notification?.SuppressedReason,
             notification?.SentAt,
-            "No clip is stored in Watchdog. Ring clip availability for this incident is unknown.");
+            mediaNote,
+            media);
     }
 
     private static string DeliveryDetail(string status, string? reason, DateTimeOffset? sentAt) =>

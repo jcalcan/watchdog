@@ -10,6 +10,7 @@ using Watchdog.Core.Notifications;
 using Watchdog.Core.Ring;
 using Watchdog.Core.Security;
 using Watchdog.Core.Webhooks;
+using Watchdog.Core.Vault;
 using Amazon.SimpleEmailV2;
 using Watchdog.Infrastructure.Accounts;
 using Watchdog.Infrastructure.Health;
@@ -18,6 +19,7 @@ using Watchdog.Infrastructure.Persistence;
 using Watchdog.Infrastructure.Ring;
 using Watchdog.Infrastructure.Security;
 using Watchdog.Infrastructure.Webhooks;
+using Watchdog.Infrastructure.Vault;
 
 namespace Watchdog.Infrastructure;
 
@@ -87,7 +89,13 @@ public static class InfrastructureServiceCollectionExtensions
         if (useLiveRing)
         {
             services.AddSingleton(ringApiOptions);
-            services.AddHttpClient<IRingApiClient, RingApiClient>();
+            // Redirects are handled manually in RingApiClient so Authorization
+            // is never forwarded to a pre-signed media download host.
+            services.AddHttpClient<IRingApiClient, RingApiClient>()
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+                {
+                    AllowAutoRedirect = false,
+                });
         }
         else
         {
@@ -135,6 +143,23 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddScoped<IHealthPollingStore, EfHealthPollingStore>();
         services.AddScoped<HealthPollingService>();
         services.AddHostedService<HealthPollingHostedService>();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers Vault media storage/fetching. The hosted fetcher can be
+    /// disabled in tests and driven via IncidentMediaFetchService.RunOnceAsync.
+    /// </summary>
+    public static IServiceCollection AddIncidentMedia(
+        this IServiceCollection services, IncidentMediaOptions options, bool runFetcher = true)
+    {
+        services.AddSingleton(options.Normalized());
+        services.AddScoped<IIncidentMediaStore, EfIncidentMediaStore>();
+        services.AddScoped<IncidentMediaFetchService>();
+        if (runFetcher)
+        {
+            services.AddHostedService<IncidentMediaHostedService>();
+        }
         return services;
     }
 

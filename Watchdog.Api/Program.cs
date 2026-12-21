@@ -178,6 +178,26 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     var runOutbox = !string.Equals(Config("Webhook:RunOutboxProcessor"), "false", StringComparison.OrdinalIgnoreCase);
     builder.Services.AddWebhookProcessing(runOutbox);
 
+    // Incident Vault media: snapshot/clip capture in the background, stored
+    // in PostgreSQL bytea for staging with size caps + retention. Config names
+    // are documented in .env.example; no new secret is required.
+    bool ConfigBool(string key, bool fallback) =>
+        bool.TryParse(Config(key), out var value) ? value : fallback;
+    long ConfigLong(string key, long fallback) =>
+        long.TryParse(Config(key), out var value) ? value : fallback;
+    int ConfigInt(string key, int fallback) =>
+        int.TryParse(Config(key), out var value) ? value : fallback;
+    var runMediaFetcher = !string.Equals(
+        Config("Vault:RunMediaFetcher"), "false", StringComparison.OrdinalIgnoreCase);
+    builder.Services.AddIncidentMedia(new Watchdog.Core.Vault.IncidentMediaOptions
+    {
+        Enabled = ConfigBool("VAULT_MEDIA_ENABLED", true),
+        ClipDurationSeconds = ConfigInt("VAULT_CLIP_DURATION_SECONDS", 30),
+        MaxSnapshotBytes = ConfigLong("VAULT_MAX_SNAPSHOT_BYTES", 5 * 1024 * 1024),
+        MaxClipBytes = ConfigLong("VAULT_MAX_CLIP_BYTES", 50 * 1024 * 1024),
+        RetentionDays = ConfigInt("VAULT_MEDIA_RETENTION_DAYS", 90),
+    }, runMediaFetcher);
+
     // Dashboard read model consumed by the React client.
     builder.Services.AddDashboardQueries();
 

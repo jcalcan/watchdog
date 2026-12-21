@@ -72,6 +72,11 @@ here creates Ring credentials or makes live Ring calls.
 | `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME`      | verified SES From identity + name       | yes               |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`      | Web Push VAPID key pair (optional)      | private: **yes**  |
 | `VAPID_SUBJECT`                               | `mailto:`/`https:` contact (optional)   | no                |
+| `VAULT_MEDIA_ENABLED`                         | Vault media capture on/off (optional)   | no                |
+| `VAULT_CLIP_DURATION_SECONDS`                 | clip seconds from event (default 30)    | no                |
+| `VAULT_MAX_SNAPSHOT_BYTES`                    | snapshot cap (default 5 MiB)            | no                |
+| `VAULT_MAX_CLIP_BYTES`                        | clip cap (default 50 MiB)               | no                |
+| `VAULT_MEDIA_RETENTION_DAYS`                  | stored-byte retention (default 90)      | no                |
 
 ### Least-privilege SES IAM policy (watchdogforring.com — no account/keys created here)
 
@@ -123,6 +128,27 @@ subscriptions), e.g. `npx web-push generate-vapid-keys`, then set in Render:
 `VAPID_SUBJECT=mailto:you@example.com`. Redeploy, then enable phone alerts in
 dashboard Notification settings. iOS Safari requires adding Watchdog to the
 Home Screen first.
+
+### Incident Vault media
+
+Camera/doorbell `motion_detected` (except `glass_break`) and `button_press`
+incidents enqueue one JPEG snapshot and one MP4 clip per incident group/device.
+Sensor-only incidents remain timeline-only. The background fetcher uses the
+official Ring media download endpoints server-side, follows the pre-signed
+redirect without forwarding the Ring Authorization header, retries the unchanged
+request on `416`/`425` with capped backoff until about two minutes after the
+requested clip range ends, and records only a safe unavailable-reason category.
+Ring tokens and pre-signed URLs are never stored, logged, or sent to clients.
+
+Staging stores bytes in PostgreSQL `incident_media.data` (`bytea`) with the caps
+and retention above. Watch the 1 GB staging database: a 30-second clip can be
+several MB. Before production scale, move bytes to private object storage
+(S3/R2) behind `IIncidentMediaStore`, keep metadata/hash/status in PostgreSQL,
+serve through the same authenticated household endpoint or short-lived signed
+URLs generated only after authorization, and migrate existing bytea rows by
+copying bytes, verifying SHA-256, then nulling `data`. Report ZIPs and media
+downloads currently require the signed-in household session; there is no public
+share link.
 
 ## Expected monthly cost (staging, approximate — confirm current Render pricing)
 

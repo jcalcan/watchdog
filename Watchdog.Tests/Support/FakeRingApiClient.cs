@@ -132,6 +132,39 @@ public sealed class FakeRingApiClient : IRingApiClient
     /// <summary>Default health returned when a device has no explicit override.</summary>
     public RingDeviceHealthDto DefaultHealth { get; set; } = new(true, 90, "good", null);
 
+    /// <summary>Media failure status to throw, e.g. 416/425; null succeeds.</summary>
+    public int? MediaFailureStatus { get; set; }
+    public int SnapshotCalls { get; private set; }
+    public int ClipCalls { get; private set; }
+    public byte[] SnapshotBytes { get; set; } = { 0xff, 0xd8, 0xff, 0xd9 };
+    public byte[] ClipBytes { get; set; } = System.Text.Encoding.ASCII.GetBytes("fake-mp4");
+
+    public Task<RingMediaResult> DownloadSnapshotAsync(
+        string accessToken, string ringDeviceId, DateTimeOffset eventAt,
+        long maxBytes, CancellationToken cancellationToken = default)
+    {
+        SnapshotCalls++;
+        if (MediaFailureStatus is { } status)
+        {
+            throw new RingApiException($"Simulated media {status}.", status);
+        }
+        return Task.FromResult(new RingMediaResult(
+            SnapshotBytes, "image/jpeg", eventAt, null, "recording", 200));
+    }
+
+    public Task<RingMediaResult> DownloadClipAsync(
+        string accessToken, string ringDeviceId, DateTimeOffset startAt,
+        TimeSpan duration, long maxBytes, CancellationToken cancellationToken = default)
+    {
+        ClipCalls++;
+        if (MediaFailureStatus is { } status)
+        {
+            throw new RingApiException($"Simulated media {status}.", status);
+        }
+        return Task.FromResult(new RingMediaResult(
+            ClipBytes, "video/mp4", startAt, (long)duration.TotalMilliseconds, null, 200));
+    }
+
     public Task<RingDeviceHealthDto> GetDeviceHealthAsync(
         string accessToken, string ringDeviceId, CancellationToken cancellationToken = default) =>
         Task.FromResult(HealthByDevice.TryGetValue(ringDeviceId, out var h) ? h : DefaultHealth);

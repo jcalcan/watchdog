@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Watchdog.Core.Ring;
+using Watchdog.Core.Vault;
 
 namespace Watchdog.Infrastructure.Ring;
 
@@ -59,7 +60,7 @@ public sealed class RingApiClient : IRingApiClient
         }
         if (_httpClient.Timeout == TimeSpan.Zero || _httpClient.Timeout == Timeout.InfiniteTimeSpan)
         {
-            _httpClient.Timeout = TimeSpan.FromSeconds(30);
+            _httpClient.Timeout = TimeSpan.FromSeconds(120);
         }
 
         _userAgent = string.IsNullOrWhiteSpace(_options.UserAgent) ? DefaultUserAgent : _options.UserAgent!;
@@ -302,6 +303,154 @@ public sealed class RingApiClient : IRingApiClient
         return new RingDeviceHealthDto(online, battery, signal, reportedAt);
     }
 
+    // Ring cite: Media Clips / Image Snapshots. POST download endpoints take
+    // epoch-millisecond timestamps. Image download returns 303 to a pre-signed
+    // URL; video may also redirect. We follow redirects manually so the Ring
+    // Authorization header is NEVER forwarded to the pre-signed host, and the
+    // Location value is never logged or returned to callers/clients.
+    public Task<RingMediaResult> DownloadSnapshotAsync(
+        string accessToken, string ringDeviceId, DateTimeOffset eventAt,
+        long maxBytes, CancellationToken cancellationToken = default)
+    {
+        var url = Combine(_options.BaseUrl!,
+            $"/v1/devices/{Uri.EscapeDataString(ringDeviceId)}/media/image/download");
+        return DownloadMediaAsync(
+            accessToken, url,
+            new
+            {
+                type = "at_timestamp",
+                timestamp = eventAt.ToUnixTimeMilliseconds(),
+                image_options = new { format = "jpeg" },
+            },
+            "image/jpeg", new[] { "image/jpeg", "image/png" },
+            maxBytes, cancellationToken);
+    }
+
+    public Task<RingMediaResult> DownloadClipAsync(
+        string accessToken, string ringDeviceId, DateTimeOffset startAt,
+        TimeSpan duration, long maxBytes, CancellationToken cancellationToken = default)
+    {
+        var url = Combine(_options.BaseUrl!,
+            $"/v1/devices/{Uri.EscapeDataString(ringDeviceId)}/media/video/download");
+        return DownloadMediaAsync(
+            accessToken, url,
+            new
+            {
+                timestamp = startAt.ToUnixTimeMilliseconds(),
+                duration = (long)duration.TotalMilliseconds,
+                audio_options = new { audio_enabled = true },
+            },
+            "video/mp4", new[] { "video/mp4" },
+            maxBytes, cancellationToken);
+    }
+
+    private async Task<RingMediaResult> DownloadMediaAsync(
+        string accessToken, string url, object payload, string accept,
+        string[] allowedContentTypes, long maxBytes, CancellationToken cancellationToken)
+    {
+        using var response = await SendWithRetryAsync(() =>
+        {
+            var req = Authorized(HttpMethod.Post, url, accessToken);
+            req.Content = JsonContent.Create(payload);
+            req.Headers.Accept.ParseAdd(accept);
+            return req;
+        }, cancellationToken, retryTransient: false);
+
+        if (IsRedirect(response.StatusCode))
+        {
+            var location = response.Headers.Location;
+            if (location is null || !location.IsAbsoluteUri
+                || !string.Equals(location.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new RingApiException("Ring media redirect was invalid.", (int)response.StatusCode);
+            }
+            // Pre-signed GET: no Authorization, no Hardware_Id, no logging of URL.
+            using var download = new HttpRequestMessage(HttpMethod.Get, location);
+            download.Headers.Accept.ParseAdd(accept);
+            download.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            using var mediaResponse = await _httpClient.SendAsync(
+                download, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            return await ReadMediaResponseAsync(
+                mediaResponse, allowedContentTypes, maxBytes, cancellationToken);
+        }
+
+        return await ReadMediaResponseAsync(
+            response, allowedContentTypes, maxBytes, cancellationToken);
+    }
+
+    private static bool IsRedirect(HttpStatusCode status) =>
+        status is HttpStatusCode.MovedPermanently or HttpStatusCode.Redirect
+            or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
+
+    private async Task<RingMediaResult> ReadMediaResponseAsync(
+        HttpResponseMessage response, string[] allowedContentTypes,
+        long maxBytes, CancellationToken cancellationToken)
+    {
+        if (!response.IsSuccessStatusCode)
+        {
+            // Status/category only. Error bodies and URLs are never read/logged.
+            var status = (int)response.StatusCode;
+            if (status == 401)
+            {
+                throw new RingUnauthorizedException("Ring media call returned 401.");
+            }
+            throw new RingApiException($"Ring media call failed with HTTP {status}.", status);
+        }
+
+        var contentType = response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant();
+        if (contentType is null || !allowedContentTypes.Contains(contentType))
+        {
+            throw new RingMediaContentTypeException();
+        }
+        if (response.Content.Headers.ContentLength is { } length && length > maxBytes)
+        {
+            throw new RingMediaTooLargeException();
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > maxBytes)
+            {
+                throw new RingMediaTooLargeException();
+            }
+            buffer.Write(chunk, 0, read);
+        }
+        if (buffer.Length == 0)
+        {
+            throw new RingApiException("Ring media response was empty.", (int)response.StatusCode);
+        }
+
+        DateTimeOffset? mediaTimestamp = null;
+        if (TryHeaderLong(response, "X-Media-Timestamp", out var timestampMs) && timestampMs > 0)
+        {
+            mediaTimestamp = DateTimeOffset.FromUnixTimeMilliseconds(timestampMs);
+        }
+        long? mediaDuration = null;
+        if (TryHeaderLong(response, "X-Media-Length", out var lengthMs)
+            || TryHeaderLong(response, "X-Media-Duration", out lengthMs))
+        {
+            mediaDuration = lengthMs;
+        }
+        var origin = response.Headers.TryGetValues("X-Media-Origin", out var origins)
+            ? origins.FirstOrDefault()
+            : null;
+        return new RingMediaResult(
+            buffer.ToArray(), contentType, mediaTimestamp, mediaDuration,
+            origin, (int)response.StatusCode);
+    }
+
+    private static bool TryHeaderLong(HttpResponseMessage response, string name, out long value)
+    {
+        value = 0;
+        return response.Headers.TryGetValues(name, out var values)
+            && long.TryParse(values.FirstOrDefault(), out value);
+    }
+
     private HttpRequestMessage Authorized(HttpMethod method, string url, string accessToken)
     {
         var req = new HttpRequestMessage(method, url);
@@ -316,7 +465,8 @@ public sealed class RingApiClient : IRingApiClient
     /// cannot be resent.
     /// </summary>
     private async Task<HttpResponseMessage> SendWithRetryAsync(
-        Func<HttpRequestMessage> build, CancellationToken cancellationToken)
+        Func<HttpRequestMessage> build, CancellationToken cancellationToken,
+        bool retryTransient = true)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -326,8 +476,8 @@ public sealed class RingApiClient : IRingApiClient
             // here so no call site can omit them.
             AddRequiredRingHeaders(request);
             var response = await _httpClient.SendAsync(request, cancellationToken);
-            var retryable = response.StatusCode == (HttpStatusCode)429
-                || (int)response.StatusCode >= 500;
+            var retryable = retryTransient && (response.StatusCode == (HttpStatusCode)429
+                || (int)response.StatusCode >= 500);
             if (!retryable || attempt >= MaxRetries)
             {
                 return response;

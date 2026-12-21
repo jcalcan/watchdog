@@ -249,10 +249,32 @@ public sealed class WebhookOutboxProcessor
         // Ensure a single pending notification per incident group. Idempotent
         // (UNIQUE group_id): the first alert in a group creates it; later alerts
         // and retries are no-ops. first_event_at anchors the 60s collection window.
+        var alertId = inserted
+            ? (await _store.FindAlertByWebhookEventAsync(evt.Id, cancellationToken))?.Id
+            : null;
+        if (!inserted)
+        {
+            var existing = await _store.FindAlertByWebhookEventAsync(evt.Id, cancellationToken);
+            if (existing is not null)
+            {
+                alertId = existing.Id;
+                groupId = existing.GroupId == Guid.Empty ? existing.Id : existing.GroupId;
+            }
+        }
         if (inserted)
         {
             await _store.EnsureIncidentNotificationAsync(
                 device.HouseholdId, groupId, createdAt, cancellationToken);
+        }
+        // Vault media jobs are separate rows fetched in the background; a media
+        // enqueue failure retries this outbox row, while the alert and incident
+        // notification above already exist so push/email are not blocked.
+        if (alertId is { } id)
+        {
+            await _store.EnsureIncidentMediaAsync(
+                device.HouseholdId, groupId, id, device.Id,
+                evt.EventType, evt.SubType, evt.EventTimeUtc ?? evt.ReceivedAt,
+                _clock.UtcNow, cancellationToken);
         }
         return inserted;
     }

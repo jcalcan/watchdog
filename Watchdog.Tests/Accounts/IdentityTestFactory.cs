@@ -41,6 +41,7 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
         builder.UseSetting("HealthPolling:Enabled", "false");
         builder.UseSetting("Webhook:RunOutboxProcessor", "false");
         builder.UseSetting("Notifications:RunDispatcher", "false");
+        builder.UseSetting("Vault:RunMediaFetcher", "false");
 
         builder.ConfigureTestServices(services =>
         {

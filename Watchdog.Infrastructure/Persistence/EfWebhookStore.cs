@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Watchdog.Core.Domain;
+using Watchdog.Core.Vault;
 using Watchdog.Core.Webhooks;
 
 namespace Watchdog.Infrastructure.Persistence;
@@ -19,7 +20,12 @@ namespace Watchdog.Infrastructure.Persistence;
 public sealed class EfWebhookStore : IWebhookStore
 {
     private readonly WatchdogDbContext _db;
-    public EfWebhookStore(WatchdogDbContext db) => _db = db;
+    private readonly IIncidentMediaStore? _media;
+    public EfWebhookStore(WatchdogDbContext db, IIncidentMediaStore? media = null)
+    {
+        _db = db;
+        _media = media;
+    }
 
     public async Task<bool> TryIngestAsync(
         WebhookEvent webhookEvent, bool enqueueOutbox, CancellationToken cancellationToken = default)
@@ -185,6 +191,18 @@ public sealed class EfWebhookStore : IWebhookStore
             .Select(a => (Guid?)a.GroupId)
             .FirstOrDefault();
     }
+
+    public Task<Alert?> FindAlertByWebhookEventAsync(
+        Guid webhookEventId, CancellationToken cancellationToken = default) =>
+        _db.Alerts.FirstOrDefaultAsync(a => a.WebhookEventId == webhookEventId, cancellationToken);
+
+    public Task EnsureIncidentMediaAsync(
+        Guid householdId, Guid groupId, Guid alertId, Guid deviceId,
+        string eventType, string? subType, DateTimeOffset eventAt,
+        DateTimeOffset now, CancellationToken cancellationToken = default) =>
+        _media?.EnsureForAlertAsync(
+            householdId, groupId, alertId, deviceId, eventType, subType,
+            eventAt, now, cancellationToken) ?? Task.CompletedTask;
 
     public async Task EnsureIncidentNotificationAsync(
         Guid householdId, Guid groupId, DateTimeOffset firstEventAt, CancellationToken cancellationToken = default)

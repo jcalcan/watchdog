@@ -70,6 +70,19 @@ public sealed class MockRingApiClient : IRingApiClient
         return Task.FromResult<IReadOnlyList<RingDeviceDto>>(SeededDevices.ToArray());
     }
 
+    public Task<RingMediaResult> DownloadSnapshotAsync(
+        string accessToken, string ringDeviceId, DateTimeOffset eventAt,
+        long maxBytes, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new RingMediaResult(
+            new byte[] { 0xff, 0xd8, 0xff, 0xd9 }, "image/jpeg", eventAt, null, "snapshot", 200));
+
+    public Task<RingMediaResult> DownloadClipAsync(
+        string accessToken, string ringDeviceId, DateTimeOffset startAt,
+        TimeSpan duration, long maxBytes, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new RingMediaResult(
+            System.Text.Encoding.ASCII.GetBytes("mock-mp4"), "video/mp4", startAt,
+            (long)duration.TotalMilliseconds, null, 200));
+
     public Task<RingDeviceHealthDto> GetDeviceHealthAsync(
         string accessToken, string ringDeviceId, CancellationToken cancellationToken = default)
     {

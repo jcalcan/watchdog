@@ -414,6 +414,148 @@ namespace Watchdog.Infrastructure.Migrations
                     b.ToTable("incident_items", (string)null);
                 });
 
+            modelBuilder.Entity("Watchdog.Core.Domain.IncidentMedia", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("AlertId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("alert_id");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempt_count");
+
+                    b.Property<string>("ContentType")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("content_type");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<byte[]>("Data")
+                        .HasColumnType("bytea")
+                        .HasColumnName("data");
+
+                    b.Property<DateTimeOffset>("DeadlineAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("deadline_at");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("device_id");
+
+                    b.Property<DateTimeOffset>("EventAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("event_at");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("event_type");
+
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("expires_at");
+
+                    b.Property<DateTimeOffset?>("FetchedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("fetched_at");
+
+                    b.Property<string>("FileName")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("file_name");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("group_id");
+
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer")
+                        .HasColumnName("kind");
+
+                    b.Property<long?>("MediaDurationMs")
+                        .HasColumnType("bigint")
+                        .HasColumnName("media_duration_ms");
+
+                    b.Property<string>("MediaOrigin")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("media_origin");
+
+                    b.Property<DateTimeOffset?>("MediaTimestampAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("media_timestamp_at");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<int?>("RequestedDurationMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("requested_duration_ms");
+
+                    b.Property<DateTimeOffset>("RequestedStartAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("requested_start_at");
+
+                    b.Property<string>("Sha256")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("sha256");
+
+                    b.Property<long?>("SizeBytes")
+                        .HasColumnType("bigint")
+                        .HasColumnName("size_bytes");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer")
+                        .HasColumnName("status");
+
+                    b.Property<string>("SubType")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("sub_type");
+
+                    b.Property<string>("UnavailableReason")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("unavailable_reason");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AlertId");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("HouseholdId", "GroupId")
+                        .HasDatabaseName("ix_incident_media_household_group");
+
+                    b.HasIndex("Status", "NextAttemptAt")
+                        .HasDatabaseName("ix_incident_media_status_next_attempt");
+
+                    b.HasIndex("GroupId", "DeviceId", "Kind")
+                        .IsUnique()
+                        .HasDatabaseName("ux_incident_media_group_device_kind");
+
+                    b.ToTable("incident_media", (string)null);
+                });
+
             modelBuilder.Entity("Watchdog.Core.Domain.IncidentNotification", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1270,6 +1412,33 @@ namespace Watchdog.Infrastructure.Migrations
                     b.Navigation("Device");
 
                     b.Navigation("Packet");
+                });
+
+            modelBuilder.Entity("Watchdog.Core.Domain.IncidentMedia", b =>
+                {
+                    b.HasOne("Watchdog.Core.Domain.Alert", "Alert")
+                        .WithMany()
+                        .HasForeignKey("AlertId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Watchdog.Core.Domain.Device", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Watchdog.Core.Domain.Household", "Household")
+                        .WithMany()
+                        .HasForeignKey("HouseholdId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Alert");
+
+                    b.Navigation("Device");
+
+                    b.Navigation("Household");
                 });
 
             modelBuilder.Entity("Watchdog.Core.Domain.IncidentNotification", b =>

@@ -38,3 +38,16 @@ public sealed record RingDeviceHealthDto(
     int? BatteryPercent,
     string? SignalStrength = null,
     DateTimeOffset? ReportedAt = null);
+
+/// <summary>
+/// Downloaded Ring media bytes plus safe response metadata. The pre-signed
+/// download URL and access token are deliberately absent: they stay inside
+/// the server-side adapter and are never stored, logged, or sent to clients.
+/// </summary>
+public sealed record RingMediaResult(
+    byte[] Data,
+    string ContentType,
+    DateTimeOffset? MediaTimestampAt,
+    long? MediaDurationMs,
+    string? MediaOrigin,
+    int StatusCode);

@@ -77,4 +77,30 @@ public interface IRingApiClient
         string accessToken,
         string ringDeviceId,
         CancellationToken cancellationToken = default);
+
+    // Ring cite: Media Clips / Image Snapshots (developer.amazon.com/docs/ring/
+    // api-documentation.html) — POST /v1/devices/{id}/media/video/download
+    // {timestamp epoch ms, duration ms}; POST .../media/image/download
+    // {type:"at_timestamp", timestamp epoch ms, image_options:{format:"jpeg"}}.
+    // Downloads may return a 303 to a time-limited pre-signed URL; the adapter
+    // follows it server-side WITHOUT the Ring Authorization header and returns
+    // only bytes/metadata. 416 MEDIA_NOT_FOUND / 425 RECORDING_NOT_READY are
+    // surfaced as RingApiException status codes for the caller's bounded,
+    // unchanged-request retry schedule. Server-side only.
+    /// <summary>Downloads a JPEG snapshot frame at an event timestamp.</summary>
+    Task<RingMediaResult> DownloadSnapshotAsync(
+        string accessToken,
+        string ringDeviceId,
+        DateTimeOffset eventAt,
+        long maxBytes,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>Downloads an MP4 clip starting at an event timestamp.</summary>
+    Task<RingMediaResult> DownloadClipAsync(
+        string accessToken,
+        string ringDeviceId,
+        DateTimeOffset startAt,
+        TimeSpan duration,
+        long maxBytes,
+        CancellationToken cancellationToken = default);
 }

@@ -185,11 +185,29 @@ public sealed record IncidentTimelineEntry(
     string? Detail,
     string? DeviceName);
 
+/// <summary>One Vault snapshot/clip status. Bytes are served separately, authenticated.</summary>
+public sealed record IncidentMediaView(
+    Guid Id,
+    string Kind,
+    string Status,
+    string? UnavailableReason,
+    string DeviceName,
+    DateTimeOffset EventAt,
+    string? ContentType,
+    string? FileName,
+    long? SizeBytes,
+    string? Sha256,
+    DateTimeOffset? MediaTimestampAt,
+    long? MediaDurationMs,
+    int AttemptCount,
+    DateTimeOffset? NextAttemptAt,
+    DateTimeOffset? FetchedAt,
+    DateTimeOffset? ExpiresAt);
+
 /// <summary>
-/// Durable incident detail: grouped alerts, overlapping health conditions, and
-/// notification delivery/suppression history on one timeline. Media is honest:
-/// Watchdog stores no clips and Ring clip availability is unknown unless Ring
-/// API data says otherwise, so <see cref="MediaNote"/> states that plainly.
+/// Durable incident detail: grouped alerts, overlapping health conditions,
+/// notification delivery/suppression history, and Vault media status.
+/// Sensor-only incidents are timeline-only because sensors have no camera.
 /// </summary>
 public sealed record IncidentDetailView(
     Guid GroupId,
@@ -200,7 +218,8 @@ public sealed record IncidentDetailView(
     string? NotificationStatus,
     string? SuppressedReason,
     DateTimeOffset? NotificationSentAt,
-    string MediaNote);
+    string MediaNote,
+    IReadOnlyList<IncidentMediaView> Media);
 
 /// <summary>Limits for dashboard chart queries.</summary>
 public static class DashboardLimits

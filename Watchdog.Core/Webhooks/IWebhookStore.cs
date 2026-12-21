@@ -87,6 +87,19 @@ public interface IWebhookStore
     /// when one already exists — relies on the UNIQUE group_id index, so duplicate
     /// webhook delivery and outbox retries never create a second notification.
     /// </summary>
+    /// <summary>Finds the alert already created for a webhook event, if any.</summary>
+    Task<Alert?> FindAlertByWebhookEventAsync(
+        Guid webhookEventId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Ensures Vault snapshot/clip jobs for a camera alert. Unique per
+    /// group/device/kind; sensor events create nothing.
+    /// </summary>
+    Task EnsureIncidentMediaAsync(
+        Guid householdId, Guid groupId, Guid alertId, Guid deviceId,
+        string eventType, string? subType, DateTimeOffset eventAt,
+        DateTimeOffset now, CancellationToken cancellationToken = default);
+
     Task EnsureIncidentNotificationAsync(
         Guid householdId, Guid groupId, DateTimeOffset firstEventAt, CancellationToken cancellationToken = default);
 

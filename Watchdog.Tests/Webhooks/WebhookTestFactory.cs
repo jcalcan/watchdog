@@ -59,6 +59,7 @@ public sealed class WebhookTestFactory : WebApplicationFactory<Program>
         // via DrainOutboxAsync so side-effect timing is controlled.
         builder.UseSetting("Webhook:RunOutboxProcessor", "false");
         builder.UseSetting("Notifications:RunDispatcher", "false");
+        builder.UseSetting("Vault:RunMediaFetcher", "false");
 
         builder.ConfigureTestServices(services =>
         {
