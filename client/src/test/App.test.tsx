@@ -89,6 +89,6 @@ describe('App dashboard shell', () => {
     })
 
     render(<App />)
-    expect(await screen.findByRole('button', { name: /send sign-in link/i })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /send sign-in code/i })).toBeInTheDocument()
   })
 })

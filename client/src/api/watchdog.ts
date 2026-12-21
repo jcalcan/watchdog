@@ -224,6 +224,42 @@ export async function requestMagicLink(
   // Intentionally ignore the response body/status detail: the UX is neutral.
 }
 
+/** Thrown when a sign-in code is rejected (wrong, expired, reused, locked). */
+export class InvalidSignInCodeError extends Error {
+  constructor(message = "That code is invalid or expired. Request a new one.") {
+    super(message);
+    this.name = "InvalidSignInCodeError";
+  }
+}
+
+/**
+ * POST /auth/verify-code — redeem the 6-digit code emailed alongside the
+ * magic link. This is the installed-PWA path: the code is typed into the app
+ * itself, so the session cookie lands in the app instead of the system
+ * browser a link would open. Resolves with the return path bound at request
+ * time (e.g. a pending /ring/link claim), or null for the dashboard. A
+ * rejected code throws InvalidSignInCodeError (the backend answer is neutral:
+ * it never says which check failed).
+ */
+export async function verifySignInCode(
+  email: string,
+  code: string,
+): Promise<string | null> {
+  const response = await request("/auth/verify-code", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, code }),
+  });
+  if (response.status === 400) {
+    throw new InvalidSignInCodeError();
+  }
+  if (!response.ok) {
+    throw new Error(`Sign-in code failed: ${response.status}`);
+  }
+  const body = (await response.json()) as { returnPath?: string | null };
+  return body.returnPath ?? null;
+}
+
 /** GET /auth/me — resolves to the session identity, or null when not signed in. */
 export async function fetchMe(signal?: AbortSignal): Promise<Me | null> {
   try {

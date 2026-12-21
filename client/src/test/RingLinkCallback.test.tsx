@@ -67,7 +67,7 @@ describe('RingLinkCallback (/ring/link)', () => {
     // The signed-out callback shows a real email input + submit button (the
     // mobile gap: no visible form before this fix).
     const emailInput = screen.getByLabelText(/email/i)
-    const submit = screen.getByRole('button', { name: /send sign-in link/i })
+    const submit = screen.getByRole('button', { name: /send sign-in code/i })
     expect(emailInput).toBeInTheDocument()
 
     const user = (await import('@testing-library/user-event')).default.setup()
@@ -77,7 +77,7 @@ describe('RingLinkCallback (/ring/link)', () => {
     // Neutral sent state renders (usable on mobile), and the request carried the
     // pending /ring/link return path so the verified link resumes the claim.
     expect(
-      await screen.findByText(/a link is on its way/i),
+      await screen.findByText(/a code and link are on their way/i),
     ).toBeInTheDocument()
     const [, init] = fetchMock.mock.calls[0]
     const body = JSON.parse((init as RequestInit).body as string)
