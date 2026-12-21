@@ -61,6 +61,26 @@ public interface INotificationStore
     Task<IReadOnlyList<IncidentNotification>> GetRecentNotificationsAsync(
         Guid householdId, int limit, CancellationToken cancellationToken = default);
 
+    // --- Snooze controls ---
+
+    /// <summary>Snoozes silencing delivery at <paramref name="instant"/> (household scoped).</summary>
+    Task<IReadOnlyList<NotificationSnooze>> GetSnoozesActiveAtAsync(
+        Guid householdId, DateTimeOffset instant, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Starts a snooze, replacing any currently-active snooze for the same scope
+    /// (household-wide or same device). Returns false when a device-scoped snooze
+    /// names a device the household does not own.
+    /// </summary>
+    Task<bool> SetSnoozeAsync(NotificationSnooze snooze, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Cancels the active snooze for a scope (null device = household-wide).
+    /// Returns true when an active snooze was cancelled (resume now).
+    /// </summary>
+    Task<bool> CancelSnoozeAsync(
+        Guid householdId, Guid? deviceId, DateTimeOffset now, CancellationToken cancellationToken = default);
+
     // --- Health Guardian ---
 
     /// <summary>Returns the device's current health-condition rows (all kinds).</summary>

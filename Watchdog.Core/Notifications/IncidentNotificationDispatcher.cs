@@ -72,6 +72,17 @@ public sealed class IncidentNotificationDispatcher
         // Channels (email/push) are independent switches checked after the
         // shared suppression rules below.
 
+        // 1. Snooze (evaluated at first-event time, like quiet hours): a
+        //    household-wide snooze suppresses delivery while alerts still record.
+        var snoozes = await _store.GetSnoozesActiveAtAsync(
+            notification.HouseholdId, notification.FirstEventAt, cancellationToken);
+        if (snoozes.Any(x => x.DeviceId is null))
+        {
+            return await SuppressAsync(notification, SuppressionReason.SnoozedAll, now, cancellationToken);
+        }
+        var snoozedDevices = snoozes
+            .Where(x => x.DeviceId is not null).Select(x => x.DeviceId!.Value).ToHashSet();
+
         // 2. Quiet hours (evaluated at the first-event time, so an incident during
         //    quiet hours stays quiet even if the window ends before we run).
         if (NotificationService.IsInQuietHours(pref, notification.FirstEventAt))
@@ -87,10 +98,16 @@ public sealed class IncidentNotificationDispatcher
             return await SuppressAsync(notification, SuppressionReason.NoNotifiableEvent, now, cancellationToken);
         }
 
-        // 3. Per-device mute: drop alerts on muted devices.
+        // 3. Per-device snooze, then mute: drop alerts on silenced devices. A
+        //    mixed incident still notifies for its unsilenced devices.
+        var unsnoozed = alerts.Where(a => !snoozedDevices.Contains(a.DeviceId)).ToList();
+        if (unsnoozed.Count == 0)
+        {
+            return await SuppressAsync(notification, SuppressionReason.DeviceSnoozed, now, cancellationToken);
+        }
         var muted = (await _store.GetMutedDeviceIdsAsync(notification.HouseholdId, cancellationToken))
             .ToHashSet();
-        var unmuted = alerts.Where(a => !muted.Contains(a.DeviceId)).ToList();
+        var unmuted = unsnoozed.Where(a => !muted.Contains(a.DeviceId)).ToList();
         if (unmuted.Count == 0)
         {
             return await SuppressAsync(notification, SuppressionReason.DeviceMuted, now, cancellationToken);

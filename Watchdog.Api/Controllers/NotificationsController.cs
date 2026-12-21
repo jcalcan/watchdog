@@ -179,6 +179,73 @@ public sealed class NotificationsController : ControllerBase
             n.GroupId, n.Status.ToString().ToLowerInvariant(), n.SuppressedReason, n.FirstEventAt, n.SentAt)));
     }
 
+    public sealed record SnoozeView(
+        Guid? DeviceId, string? DeviceName,
+        DateTimeOffset StartsAt, DateTimeOffset EndsAt);
+
+    public sealed record SnoozeBody(Guid? DeviceId, int DurationMinutes);
+
+    /// <summary>Currently-active snoozes (household-wide and per-device).</summary>
+    [HttpGet("snoozes")]
+    public async Task<IActionResult> Snoozes(CancellationToken cancellationToken)
+    {
+        var now = _clock.UtcNow;
+        var rows = await _store.GetSnoozesActiveAtAsync(_current.HouseholdId, now, cancellationToken);
+        var views = new List<SnoozeView>();
+        foreach (var row in rows.OrderBy(r => r.DeviceId is null ? 0 : 1).ThenBy(r => r.EndsAt))
+        {
+            var name = row.DeviceId is { } id
+                ? await _store.GetDeviceNameAsync(id, cancellationToken)
+                : null;
+            views.Add(new SnoozeView(row.DeviceId, name, row.StartsAt, row.EndsAt));
+        }
+        return Ok(views);
+    }
+
+    /// <summary>
+    /// Starts (or replaces) a snooze: deviceId omitted silences all devices.
+    /// Duration is bounded to <see cref="SnoozeLimits"/>; expiry auto-resumes.
+    /// </summary>
+    [HttpPost("snoozes")]
+    public async Task<IActionResult> StartSnooze(
+        [FromBody] SnoozeBody body, CancellationToken cancellationToken)
+    {
+        if (body is null
+            || body.DurationMinutes < SnoozeLimits.MinMinutes
+            || body.DurationMinutes > SnoozeLimits.MaxMinutes)
+        {
+            return Problem(
+                title: "Invalid snooze duration",
+                detail: $"Duration must be {SnoozeLimits.MinMinutes} to {SnoozeLimits.MaxMinutes} minutes.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+        var now = _clock.UtcNow;
+        var ok = await _store.SetSnoozeAsync(new NotificationSnooze
+        {
+            Id = Guid.NewGuid(),
+            HouseholdId = _current.HouseholdId,
+            DeviceId = body.DeviceId,
+            StartsAt = now,
+            EndsAt = now.AddMinutes(body.DurationMinutes),
+            CreatedAt = now,
+        }, cancellationToken);
+        if (!ok)
+        {
+            return Problem(title: "Unknown device", statusCode: StatusCodes.Status404NotFound);
+        }
+        return await Snoozes(cancellationToken);
+    }
+
+    /// <summary>Resumes now: cancels the active snooze for a scope (omit deviceId for all).</summary>
+    [HttpDelete("snoozes")]
+    public async Task<IActionResult> CancelSnooze(
+        [FromQuery] Guid? deviceId, CancellationToken cancellationToken)
+    {
+        await _store.CancelSnoozeAsync(
+            _current.HouseholdId, deviceId, _clock.UtcNow, cancellationToken);
+        return await Snoozes(cancellationToken);
+    }
+
     private static bool TryParseTime(string? value, out TimeOnly? parsed)
     {
         parsed = null;

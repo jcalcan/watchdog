@@ -178,6 +178,61 @@ public sealed class EfNotificationStore : INotificationStore
             .ToList();
     }
 
+    // --- Snooze controls ---
+
+    public async Task<IReadOnlyList<NotificationSnooze>> GetSnoozesActiveAtAsync(
+        Guid householdId, DateTimeOffset instant, CancellationToken cancellationToken = default)
+    {
+        // Compare in memory: the SQLite test provider cannot compare
+        // DateTimeOffset in SQL, and a household's snooze rows are few.
+        var rows = await _db.NotificationSnoozes
+            .AsNoTracking()
+            .Where(x => x.HouseholdId == householdId)
+            .ToListAsync(cancellationToken);
+        return rows.Where(x => x.IsActiveAt(instant)).ToList();
+    }
+
+    public async Task<bool> SetSnoozeAsync(
+        NotificationSnooze snooze, CancellationToken cancellationToken = default)
+    {
+        if (snooze.DeviceId is { } deviceId
+            && !await _db.Devices.AnyAsync(
+                d => d.Id == deviceId && d.HouseholdId == snooze.HouseholdId, cancellationToken))
+        {
+            return false; // device not owned by this household
+        }
+        // Replace any active snooze for the same scope so extending/replacing a
+        // snooze never stacks windows.
+        var rows = await _db.NotificationSnoozes
+            .Where(x => x.HouseholdId == snooze.HouseholdId && x.DeviceId == snooze.DeviceId)
+            .ToListAsync(cancellationToken);
+        foreach (var row in rows.Where(x => x.IsActiveAt(snooze.StartsAt)))
+        {
+            row.CancelledAt = snooze.StartsAt;
+        }
+        _db.NotificationSnoozes.Add(snooze);
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    public async Task<bool> CancelSnoozeAsync(
+        Guid householdId, Guid? deviceId, DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        var rows = await _db.NotificationSnoozes
+            .Where(x => x.HouseholdId == householdId && x.DeviceId == deviceId)
+            .ToListAsync(cancellationToken);
+        var active = rows.Where(x => x.IsActiveAt(now)).ToList();
+        foreach (var row in active)
+        {
+            row.CancelledAt = now;
+        }
+        if (active.Count > 0)
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        return active.Count > 0;
+    }
+
     // --- Health Guardian ---
 
     public async Task<IReadOnlyList<DeviceHealthCondition>> GetDeviceConditionsAsync(

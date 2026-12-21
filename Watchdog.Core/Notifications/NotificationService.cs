@@ -10,6 +10,8 @@ public static class SuppressionReason
     public const string DeviceMuted = "device_muted";
     public const string NoNotifiableEvent = "no_notifiable_event";
     public const string NoRecipient = "no_recipient";
+    public const string SnoozedAll = "snoozed_all";
+    public const string DeviceSnoozed = "device_snoozed";
 }
 
 /// <summary>

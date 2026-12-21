@@ -219,3 +219,28 @@ internal sealed class PushDeliveryConfiguration : IEntityTypeConfiguration<PushD
             .OnDelete(DeleteBehavior.SetNull);
     }
 }
+
+internal sealed class NotificationSnoozeConfiguration : IEntityTypeConfiguration<NotificationSnooze>
+{
+    private readonly bool _isNpgsql;
+    public NotificationSnoozeConfiguration(bool isNpgsql) => _isNpgsql = isNpgsql;
+
+    public void Configure(EntityTypeBuilder<NotificationSnooze> builder)
+    {
+        builder.ToTable("notification_snoozes");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id");
+        builder.Property(x => x.HouseholdId).HasColumnName("household_id");
+        builder.Property(x => x.DeviceId).HasColumnName("device_id");
+        builder.Property(x => x.StartsAt).HasColumnName("starts_at").AsUtcTimestamp(_isNpgsql);
+        builder.Property(x => x.EndsAt).HasColumnName("ends_at").AsUtcTimestamp(_isNpgsql);
+        builder.Property(x => x.CreatedAt).HasColumnName("created_at").AsUtcTimestamp(_isNpgsql);
+        builder.Property(x => x.CancelledAt).HasColumnName("cancelled_at").AsUtcTimestamp(_isNpgsql);
+        builder.HasIndex(x => new { x.HouseholdId, x.EndsAt })
+            .HasDatabaseName("ix_notification_snoozes_household_ends");
+        builder.HasOne(x => x.Household).WithMany().HasForeignKey(x => x.HouseholdId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(x => x.Device).WithMany().HasForeignKey(x => x.DeviceId)
+            .OnDelete(DeleteBehavior.Cascade);
+    }
+}

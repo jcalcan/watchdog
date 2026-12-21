@@ -134,6 +134,19 @@ public sealed class HealthNotificationDispatcher
             return await SuppressAsync(notification, SuppressionReason.QuietHours, cancellationToken);
         }
 
+        // Snooze (evaluated at the transition time): delivery suppressed with a
+        // recorded reason; the condition itself still records and surfaces.
+        var snoozes = await _store.GetSnoozesActiveAtAsync(
+            notification.HouseholdId, notification.OccurredAt, cancellationToken);
+        if (snoozes.Any(x => x.DeviceId is null))
+        {
+            return await SuppressAsync(notification, SuppressionReason.SnoozedAll, cancellationToken);
+        }
+        if (snoozes.Any(x => x.DeviceId == notification.DeviceId))
+        {
+            return await SuppressAsync(notification, SuppressionReason.DeviceSnoozed, cancellationToken);
+        }
+
         // Per-device mute.
         var muted = await _store.GetMutedDeviceIdsAsync(notification.HouseholdId, cancellationToken);
         if (muted.Contains(notification.DeviceId))
