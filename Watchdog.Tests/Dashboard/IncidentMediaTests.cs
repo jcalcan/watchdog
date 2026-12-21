@@ -37,7 +37,7 @@ public class IncidentMediaTests
             {
                 var redirect = new HttpResponseMessage(HttpStatusCode.SeeOther);
                 redirect.Headers.Location = new Uri(
-                    "https://download.example.test/v1/download?security_token=secret-token");
+                    "https://download.example.test/v1/download?signature=fake");
                 return redirect;
             }
             var response = new HttpResponseMessage(HttpStatusCode.OK)
