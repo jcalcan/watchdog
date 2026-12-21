@@ -13,6 +13,9 @@ public class NotificationPreference
     /// <summary>Master switch: when false, no incident emails are sent.</summary>
     public bool EmailAlertsEnabled { get; set; } = true;
 
+    /// <summary>Master switch for Web Push to subscribed browsers/PWAs.</summary>
+    public bool PushAlertsEnabled { get; set; } = true;
+
     /// <summary>Quiet-hours start (local time-of-day). Null disables quiet hours.</summary>
     public TimeOnly? QuietHoursStart { get; set; }
 

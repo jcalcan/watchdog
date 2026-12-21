@@ -186,7 +186,13 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     // (Notifications:RunDispatcher=false) and driven deterministically.
     var runDispatcher = !string.Equals(
         Config("Notifications:RunDispatcher"), "false", StringComparison.OrdinalIgnoreCase);
-    builder.Services.AddNotifications(Config("APP_BASE_URL"), runDispatcher);
+    builder.Services.AddNotifications(Config("APP_BASE_URL"), runDispatcher,
+        new Watchdog.Infrastructure.Notifications.VapidOptions
+        {
+            PublicKey = Config("VAPID_PUBLIC_KEY"),
+            PrivateKey = Config("VAPID_PRIVATE_KEY"),
+            Subject = Config("VAPID_SUBJECT"),
+        });
 
     // Health Guardian poller: configurable interval (HealthPolling:IntervalHours,
     // default 6h). Because there is no battery webhook, battery/status is polled.

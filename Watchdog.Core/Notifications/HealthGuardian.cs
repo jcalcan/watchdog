@@ -17,36 +17,33 @@ public sealed record ConditionSnapshot(bool Offline, bool LowBattery, bool PoorS
 public static class HealthGuardian
 {
     /// <summary>Signal values treated as "poor" (lower-cased). Honest, conservative set.</summary>
+    public static bool IsPoorSignal(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && PoorSignalValues.Contains(value.Trim());
+
     private static readonly HashSet<string> PoorSignalValues = new(StringComparer.OrdinalIgnoreCase)
     {
         "poor", "weak", "low", "bad",
     };
 
     /// <summary>
-    /// Which conditions a reading satisfies, given the household preferences.
+    /// Which conditions a reading satisfies. Condition TRACKING is deliberately
+    /// decoupled from notification toggles: quiet hours, mutes, and alert
+    /// switches suppress delivery, never dashboard visibility. (Dec 21 bug:
+    /// Backdoor signal was poor from 2:08 AM with no attention badge because
+    /// poor-signal alerts defaulted off and no condition was ever recorded.)
     /// HONEST DATA ONLY:
     ///   - Battery is evaluated ONLY when a real (non-null) percentage is present,
     ///     so line-powered devices (null battery / sentinel) never go LowBattery.
     ///   - Signal is evaluated ONLY when a non-null value is present.
-    ///   - A disabled preference (offline off, threshold null, signal off) never
-    ///     reports that condition.
+    ///   - The low-battery threshold preference tunes tracking; when alerts are
+    ///     disabled (null) a conservative 20% still surfaces on the dashboard.
     /// </summary>
     public static ConditionSnapshot Classify(HealthReading reading, NotificationPreference pref)
     {
-        var offline = pref.DeviceOfflineAlertsEnabled && !reading.Online;
-
-        var lowBattery = false;
-        if (pref.LowBatteryThreshold is { } threshold && reading.BatteryPercent is { } battery)
-        {
-            lowBattery = battery <= threshold;
-        }
-
-        var poorSignal = false;
-        if (pref.PoorSignalAlertsEnabled && !string.IsNullOrWhiteSpace(reading.SignalStrength))
-        {
-            poorSignal = PoorSignalValues.Contains(reading.SignalStrength!.Trim());
-        }
-
+        var offline = !reading.Online;
+        var threshold = pref.LowBatteryThreshold ?? 20;
+        var lowBattery = reading.BatteryPercent is { } battery && battery <= threshold;
+        var poorSignal = IsPoorSignal(reading.SignalStrength);
         return new ConditionSnapshot(offline, lowBattery, poorSignal);
     }
 

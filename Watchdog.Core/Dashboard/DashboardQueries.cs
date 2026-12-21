@@ -14,7 +14,15 @@ public sealed record DeviceView(
     int? LatestBatteryPercent,
     DateTimeOffset? RemovedAt,
     string? LatestSignalStrength,
-    DateTimeOffset? LatestSampledAt);
+    DateTimeOffset? LatestSampledAt,
+    IReadOnlyList<DeviceAttentionView> Attention);
+
+/// <summary>One active health condition on a device card (safe fields only).</summary>
+public sealed record DeviceAttentionView(
+    string Kind,
+    string Reason,
+    DateTimeOffset Since,
+    DateTimeOffset LastSampleAt);
 
 /// <summary>
 /// A single alert for the UI feed. Carries ONLY safe fields: the Watchdog alert

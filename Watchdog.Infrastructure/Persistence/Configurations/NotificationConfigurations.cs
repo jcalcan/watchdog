@@ -15,6 +15,7 @@ internal sealed class NotificationPreferenceConfiguration : IEntityTypeConfigura
         builder.HasKey(p => p.HouseholdId);
         builder.Property(p => p.HouseholdId).HasColumnName("household_id");
         builder.Property(p => p.EmailAlertsEnabled).HasColumnName("email_alerts_enabled");
+        builder.Property(p => p.PushAlertsEnabled).HasColumnName("push_alerts_enabled").HasDefaultValue(true);
         builder.Property(p => p.QuietHoursStart).HasColumnName("quiet_hours_start");
         builder.Property(p => p.QuietHoursEnd).HasColumnName("quiet_hours_end");
         builder.Property(p => p.QuietHoursTimeZone).HasColumnName("quiet_hours_tz").HasMaxLength(64);
@@ -160,5 +161,61 @@ internal sealed class HealthNotificationConfiguration : IEntityTypeConfiguration
 
         builder.HasOne(n => n.Household).WithMany().HasForeignKey(n => n.HouseholdId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne(n => n.Device).WithMany().HasForeignKey(n => n.DeviceId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+
+internal sealed class PushSubscriptionConfiguration : IEntityTypeConfiguration<PushSubscription>
+{
+    private readonly bool _isNpgsql;
+    public PushSubscriptionConfiguration(bool isNpgsql) => _isNpgsql = isNpgsql;
+
+    public void Configure(EntityTypeBuilder<PushSubscription> builder)
+    {
+        builder.ToTable("push_subscriptions");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id");
+        builder.Property(x => x.HouseholdId).HasColumnName("household_id");
+        builder.Property(x => x.UserId).HasColumnName("user_id");
+        builder.Property(x => x.Endpoint).HasColumnName("endpoint").HasMaxLength(2048).IsRequired();
+        builder.Property(x => x.P256dh).HasColumnName("p256dh").HasMaxLength(512).IsRequired();
+        builder.Property(x => x.Auth).HasColumnName("auth").HasMaxLength(512).IsRequired();
+        builder.Property(x => x.CreatedAt).HasColumnName("created_at").AsUtcTimestamp(_isNpgsql);
+        builder.Property(x => x.UpdatedAt).HasColumnName("updated_at").AsUtcTimestamp(_isNpgsql);
+        builder.HasIndex(x => x.Endpoint).IsUnique().HasDatabaseName("ux_push_subscriptions_endpoint");
+        builder.HasIndex(x => x.HouseholdId).HasDatabaseName("ix_push_subscriptions_household");
+        builder.HasOne(x => x.Household).WithMany().HasForeignKey(x => x.HouseholdId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class PushDeliveryConfiguration : IEntityTypeConfiguration<PushDelivery>
+{
+    private readonly bool _isNpgsql;
+    public PushDeliveryConfiguration(bool isNpgsql) => _isNpgsql = isNpgsql;
+
+    public void Configure(EntityTypeBuilder<PushDelivery> builder)
+    {
+        builder.ToTable("push_deliveries");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id");
+        builder.Property(x => x.HouseholdId).HasColumnName("household_id");
+        builder.Property(x => x.SubscriptionId).HasColumnName("subscription_id");
+        builder.Property(x => x.DedupeKey).HasColumnName("dedupe_key").HasMaxLength(256).IsRequired();
+        builder.Property(x => x.Title).HasColumnName("title").HasMaxLength(256).IsRequired();
+        builder.Property(x => x.Body).HasColumnName("body").HasMaxLength(1024).IsRequired();
+        builder.Property(x => x.Url).HasColumnName("url").HasMaxLength(2048).IsRequired();
+        builder.Property(x => x.Status).HasColumnName("status").HasConversion<int>();
+        builder.Property(x => x.AttemptCount).HasColumnName("attempt_count");
+        builder.Property(x => x.NextAttemptAt).HasColumnName("next_attempt_at").AsUtcTimestamp(_isNpgsql);
+        builder.Property(x => x.SentAt).HasColumnName("sent_at").AsUtcTimestamp(_isNpgsql);
+        builder.Property(x => x.CreatedAt).HasColumnName("created_at").AsUtcTimestamp(_isNpgsql);
+        builder.HasIndex(x => new { x.DedupeKey, x.SubscriptionId })
+            .IsUnique().HasDatabaseName("ux_push_deliveries_dedupe_subscription");
+        builder.HasIndex(x => new { x.Status, x.CreatedAt })
+            .HasDatabaseName("ix_push_deliveries_status_created");
+        builder.HasOne(x => x.Household).WithMany().HasForeignKey(x => x.HouseholdId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(x => x.Subscription).WithMany().HasForeignKey(x => x.SubscriptionId)
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }

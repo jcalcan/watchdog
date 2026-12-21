@@ -18,11 +18,12 @@ public class HealthGuardianTests
     };
 
     [Fact]
-    public void Offline_only_when_enabled()
+    public void Offline_tracked_regardless_of_alert_toggle()
     {
         var reading = new HealthReading(Guid.NewGuid(), Online: false, null, null, At);
         Assert.True(HealthGuardian.Classify(reading, Pref(offline: true)).Offline);
-        Assert.False(HealthGuardian.Classify(reading, Pref(offline: false)).Offline);
+        // Toggle suppresses delivery, never dashboard visibility.
+        Assert.True(HealthGuardian.Classify(reading, Pref(offline: false)).Offline);
     }
 
     [Fact]
@@ -43,14 +44,15 @@ public class HealthGuardianTests
     }
 
     [Fact]
-    public void Battery_threshold_null_disables_low_battery()
+    public void Battery_threshold_null_still_tracks_at_default_20()
     {
         var pref = Pref(battery: null);
-        Assert.False(HealthGuardian.Classify(new(Guid.NewGuid(), true, 1, null, At), pref).LowBattery);
+        Assert.True(HealthGuardian.Classify(new(Guid.NewGuid(), true, 1, null, At), pref).LowBattery);
+        Assert.False(HealthGuardian.Classify(new(Guid.NewGuid(), true, 21, null, At), pref).LowBattery);
     }
 
     [Fact]
-    public void Poor_signal_only_when_enabled_and_value_present()
+    public void Poor_signal_tracked_regardless_of_alert_toggle_when_value_present()
     {
         var on = Pref(signal: true);
         Assert.True(HealthGuardian.Classify(new(Guid.NewGuid(), true, null, "poor", At), on).PoorSignal);
@@ -58,7 +60,7 @@ public class HealthGuardianTests
         Assert.False(HealthGuardian.Classify(new(Guid.NewGuid(), true, null, "good", At), on).PoorSignal);
         // Missing signal -> never poor, even when enabled.
         Assert.False(HealthGuardian.Classify(new(Guid.NewGuid(), true, null, null, At), on).PoorSignal);
-        // Disabled -> never poor.
-        Assert.False(HealthGuardian.Classify(new(Guid.NewGuid(), true, null, "poor", At), Pref(signal: false)).PoorSignal);
+        // Disabled alerts still track for the dashboard badge (Dec 21 regression).
+        Assert.True(HealthGuardian.Classify(new(Guid.NewGuid(), true, null, "poor", At), Pref(signal: false)).PoorSignal);
     }
 }

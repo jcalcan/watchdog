@@ -36,6 +36,8 @@ public class WatchdogDbContext : DbContext
     public DbSet<IncidentNotification> IncidentNotifications => Set<IncidentNotification>();
     public DbSet<DeviceHealthCondition> DeviceHealthConditions => Set<DeviceHealthCondition>();
     public DbSet<HealthNotification> HealthNotifications => Set<HealthNotification>();
+    public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
+    public DbSet<PushDelivery> PushDeliveries => Set<PushDelivery>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -65,5 +67,7 @@ public class WatchdogDbContext : DbContext
         modelBuilder.ApplyConfiguration(new IncidentNotificationConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new DeviceHealthConditionConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new HealthNotificationConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new PushSubscriptionConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new PushDeliveryConfiguration(isNpgsql));
     }
 }

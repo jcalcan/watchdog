@@ -24,18 +24,21 @@ public sealed class IncidentNotificationDispatcher
     private readonly IClock _clock;
     private readonly ILogger<IncidentNotificationDispatcher> _logger;
     private readonly string _dashboardUrl;
+    private readonly PushDeliveryDispatcher? _push;
 
     public IncidentNotificationDispatcher(
         INotificationStore store,
         IEmailSender email,
         IClock clock,
         NotificationDispatcherOptions options,
-        ILogger<IncidentNotificationDispatcher> logger)
+        ILogger<IncidentNotificationDispatcher> logger,
+        PushDeliveryDispatcher? push = null)
     {
         _store = store;
         _email = email;
         _clock = clock;
         _logger = logger;
+        _push = push;
         _dashboardUrl = string.IsNullOrWhiteSpace(options.DashboardUrl) ? "/" : options.DashboardUrl!;
     }
 
@@ -66,11 +69,8 @@ public sealed class IncidentNotificationDispatcher
         var pref = await _store.GetPreferenceAsync(notification.HouseholdId, cancellationToken)
             ?? NotificationService.DefaultPreference(notification.HouseholdId);
 
-        // 1. Email off -> suppress.
-        if (!pref.EmailAlertsEnabled)
-        {
-            return await SuppressAsync(notification, SuppressionReason.EmailDisabled, now, cancellationToken);
-        }
+        // Channels (email/push) are independent switches checked after the
+        // shared suppression rules below.
 
         // 2. Quiet hours (evaluated at the first-event time, so an incident during
         //    quiet hours stays quiet even if the window ends before we run).
@@ -104,15 +104,52 @@ public sealed class IncidentNotificationDispatcher
             return await SuppressAsync(notification, SuppressionReason.NoNotifiableEvent, now, cancellationToken);
         }
 
-        // 5. Resolve recipient.
+        // 5. Channels. Push first (idempotent enqueue), then email fallback.
+        var (subject, body) = NotificationService.ComposeSummary(kept, _dashboardUrl);
+        var pushCovered = 0;
+        if (pref.PushAlertsEnabled && _push is not null)
+        {
+            var devices = string.Join(", ", kept.Select(a => a.DeviceName).Distinct());
+            var labels = string.Join(", ", kept.Select(a =>
+                string.IsNullOrWhiteSpace(a.SubType)
+                    ? NotificationService.EventLabel(a.EventType)
+                    : $"{NotificationService.EventLabel(a.EventType)} ({a.SubType})").Distinct());
+            pushCovered = await _push.EnqueueForHouseholdAsync(
+                notification.HouseholdId,
+                $"incident:{notification.GroupId:N}",
+                new PushMessage(subject, $"{labels} at {devices}", _dashboardUrl,
+                    $"incident:{notification.GroupId:N}"),
+                cancellationToken);
+        }
+
+        if (!pref.EmailAlertsEnabled)
+        {
+            if (pushCovered > 0)
+            {
+                notification.Status = IncidentNotificationStatus.Sent;
+                notification.SentAt = now;
+                await _store.SaveNotificationAsync(notification, cancellationToken);
+                _logger.LogInformation("Queued incident web push (subscriptions={Count}).", pushCovered);
+                return true;
+            }
+            return await SuppressAsync(notification, SuppressionReason.EmailDisabled, now, cancellationToken);
+        }
+
         var email = await _store.GetOwnerEmailAsync(notification.HouseholdId, cancellationToken);
         if (string.IsNullOrWhiteSpace(email))
         {
+            if (pushCovered > 0)
+            {
+                notification.Status = IncidentNotificationStatus.Sent;
+                notification.SentAt = now;
+                await _store.SaveNotificationAsync(notification, cancellationToken);
+                return true;
+            }
             return await SuppressAsync(notification, SuppressionReason.NoRecipient, now, cancellationToken);
         }
 
         // 6. Send ONE summary email. Transient failure -> backoff + stay Pending.
-        var (subject, body) = NotificationService.ComposeSummary(kept, _dashboardUrl);
+        // Push enqueue above is idempotent, so an email retry never re-pushes.
         try
         {
             await _email.SendIncidentNotificationAsync(email!, subject, body, cancellationToken);

@@ -153,10 +153,15 @@ public static class InfrastructureServiceCollectionExtensions
     /// <paramref name="runDispatcher"/> false in tests to drive RunOnceAsync directly.
     /// </summary>
     public static IServiceCollection AddNotifications(
-        this IServiceCollection services, string? dashboardUrl, bool runDispatcher = true)
+        this IServiceCollection services, string? dashboardUrl, bool runDispatcher = true,
+        VapidOptions? vapid = null)
     {
         services.AddScoped<INotificationStore, EfNotificationStore>();
         services.AddSingleton(new NotificationDispatcherOptions { DashboardUrl = dashboardUrl });
+        // Web Push: unconfigured VAPID degrades gracefully (email still works).
+        services.AddSingleton(vapid ?? new VapidOptions());
+        services.AddSingleton<IPushSender, WebPushSender>();
+        services.AddScoped<PushDeliveryDispatcher>();
         services.AddScoped<IncidentNotificationDispatcher>();
         services.AddScoped<HealthTransitionDetector>();
         services.AddScoped<HealthNotificationDispatcher>();
@@ -164,6 +169,7 @@ public static class InfrastructureServiceCollectionExtensions
         {
             services.AddHostedService<IncidentNotificationHostedService>();
             services.AddHostedService<HealthNotificationHostedService>();
+            services.AddHostedService<PushDeliveryHostedService>();
         }
         return services;
     }

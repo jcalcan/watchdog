@@ -175,10 +175,44 @@ public class NotificationsApiEndpointTests
 
     private sealed record MeResponse(Guid UserId, Guid HouseholdId);
     private sealed record PrefView(
-        bool EmailAlertsEnabled, string? QuietHoursStart, string? QuietHoursEnd,
+        bool EmailAlertsEnabled, bool PushAlertsEnabled, string? QuietHoursStart, string? QuietHoursEnd,
         string? QuietHoursTimeZone, string[] MinEventTypes, string[] MutedDeviceIds,
         bool DeviceOfflineAlertsEnabled, int? LowBatteryThreshold,
         bool PoorSignalAlertsEnabled, int? ReminderIntervalMinutes);
+    [Fact]
+    public async Task Push_config_unconfigured_and_subscribe_requires_config()
+    {
+        using var factory = new DeviceApiTestFactory();
+        var (client, csrf, _) = await SignInAsync(factory, "push@example.com");
+
+        var config = await (await client.GetAsync("/api/push/config"))
+            .Content.ReadFromJsonAsync<PushConfigView>();
+        Assert.False(config!.Configured); // no VAPID env in tests: graceful
+        Assert.Null(config.PublicKey);
+        Assert.Equal(0, config.SubscriptionCount);
+
+        var req = new HttpRequestMessage(HttpMethod.Post, "/api/push/subscriptions")
+        {
+            Content = JsonContent.Create(new
+            {
+                endpoint = "https://push.example/sub1",
+                keys = new { p256dh = "p256", auth = "auth" },
+            }),
+        };
+        req.Headers.Add(SessionCookie.CsrfHeaderName, csrf);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await client.SendAsync(req)).StatusCode);
+
+        // Unauthenticated + missing CSRF are rejected.
+        Assert.Equal(HttpStatusCode.Unauthorized,
+            (await factory.NewClient().GetAsync("/api/push/config")).StatusCode);
+        var noCsrf = new HttpRequestMessage(HttpMethod.Post, "/api/push/subscriptions")
+        {
+            Content = JsonContent.Create(new { endpoint = "https://push.example/x" }),
+        };
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(noCsrf)).StatusCode);
+    }
+
+    private sealed record PushConfigView(bool Configured, string? PublicKey, int SubscriptionCount);
     private sealed record AttentionView(
         Guid DeviceId, string DeviceName, string Reason, DateTimeOffset Since, DateTimeOffset LastSampleAt);
 }

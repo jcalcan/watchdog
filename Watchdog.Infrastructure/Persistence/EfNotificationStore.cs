@@ -34,10 +34,15 @@ public sealed class EfNotificationStore : INotificationStore
         else
         {
             existing.EmailAlertsEnabled = preference.EmailAlertsEnabled;
+            existing.PushAlertsEnabled = preference.PushAlertsEnabled;
             existing.QuietHoursStart = preference.QuietHoursStart;
             existing.QuietHoursEnd = preference.QuietHoursEnd;
             existing.QuietHoursTimeZone = preference.QuietHoursTimeZone;
             existing.MinEventTypesCsv = preference.MinEventTypesCsv;
+            existing.DeviceOfflineAlertsEnabled = preference.DeviceOfflineAlertsEnabled;
+            existing.LowBatteryThreshold = preference.LowBatteryThreshold;
+            existing.PoorSignalAlertsEnabled = preference.PoorSignalAlertsEnabled;
+            existing.ReminderIntervalMinutes = preference.ReminderIntervalMinutes;
             existing.UpdatedAt = preference.UpdatedAt;
         }
         await _db.SaveChangesAsync(cancellationToken);
@@ -268,9 +273,137 @@ public sealed class EfNotificationStore : INotificationStore
                 c.LastSampleAt,
             }).ToListAsync(cancellationToken);
 
-        return rows
-            .OrderByDescending(r => r.Since)
+        var result = rows
             .Select(r => new HealthAttention(r.DeviceId, r.DeviceName, r.Kind, r.Since, r.LastSampleAt))
             .ToList();
+
+        // Derived fallback: a device whose latest honest sample is poor-signal /
+        // offline / low-battery surfaces even when no condition row exists yet
+        // (e.g. samples recorded while alert toggles were off, before tracking
+        // was decoupled from delivery preferences). Quiet hours and suppression
+        // never hide attention.
+        var pref = await GetPreferenceAsync(householdId, cancellationToken);
+        var threshold = pref?.LowBatteryThreshold ?? 20;
+        var devices = await _db.Devices
+            .Where(d => d.HouseholdId == householdId && d.RemovedAt == null)
+            .ToListAsync(cancellationToken);
+        foreach (var d in devices)
+        {
+            var samples = await _db.HealthSamples
+                .Where(x => x.DeviceId == d.Id)
+                .Select(x => new HealthSampleRow(x.SampledAt, x.OnlineState, x.BatteryPercent, x.SignalStrength))
+                .ToListAsync(cancellationToken);
+            var ordered = samples.OrderBy(x => x.SampledAt).ToList();
+            void Derive(HealthConditionKind kind, Func<HealthSampleRow, bool?> satisfies)
+            {
+                if (result.Any(r => r.DeviceId == d.Id && r.Kind == kind)) return;
+                DateTimeOffset? since = null; DateTimeOffset? last = null;
+                for (var i = ordered.Count - 1; i >= 0; i--)
+                {
+                    var v = satisfies(ordered[i]);
+                    if (v is null) continue;
+                    if (v == false) break;
+                    since = ordered[i].SampledAt; last ??= ordered[i].SampledAt;
+                }
+                if (since is not null)
+                    result.Add(new HealthAttention(d.Id, d.Name, kind, since.Value, last!.Value));
+            }
+            Derive(HealthConditionKind.Offline, x => !x.OnlineState);
+            Derive(HealthConditionKind.LowBattery, x => x.BatteryPercent is int b ? b <= threshold : null);
+            Derive(HealthConditionKind.PoorSignal, x => string.IsNullOrWhiteSpace(x.SignalStrength) ? null : HealthGuardian.IsPoorSignal(x.SignalStrength));
+        }
+
+        return result.OrderByDescending(r => r.Since).ToList();
     }
+
+    // --- Web Push ---
+
+    public async Task UpsertPushSubscriptionAsync(
+        PushSubscription subscription, CancellationToken cancellationToken = default)
+    {
+        var existing = await _db.PushSubscriptions
+            .FirstOrDefaultAsync(x => x.Endpoint == subscription.Endpoint, cancellationToken);
+        if (existing is null)
+        {
+            _db.PushSubscriptions.Add(subscription);
+        }
+        else
+        {
+            // Same browser re-subscribing (possibly after signing in as another
+            // household): move it to the current household/user, refresh keys.
+            existing.HouseholdId = subscription.HouseholdId;
+            existing.UserId = subscription.UserId;
+            existing.P256dh = subscription.P256dh;
+            existing.Auth = subscription.Auth;
+            existing.UpdatedAt = subscription.UpdatedAt;
+        }
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<bool> DeletePushSubscriptionAsync(
+        Guid householdId, string endpoint, CancellationToken cancellationToken = default)
+    {
+        var existing = await _db.PushSubscriptions
+            .FirstOrDefaultAsync(x => x.HouseholdId == householdId && x.Endpoint == endpoint, cancellationToken);
+        if (existing is null) return false;
+        _db.PushSubscriptions.Remove(existing);
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<PushSubscription>> GetPushSubscriptionsAsync(
+        Guid householdId, CancellationToken cancellationToken = default) =>
+        await _db.PushSubscriptions
+            .Where(x => x.HouseholdId == householdId)
+            .ToListAsync(cancellationToken);
+
+    public async Task<bool> TryCreatePushDeliveryAsync(
+        PushDelivery delivery, CancellationToken cancellationToken = default)
+    {
+        _db.PushDeliveries.Add(delivery);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException)
+        {
+            _db.Entry(delivery).State = EntityState.Detached;
+            return false;
+        }
+    }
+
+    public async Task<IReadOnlyList<PushDelivery>> GetDuePushDeliveriesAsync(
+        DateTimeOffset now, int batchSize, CancellationToken cancellationToken = default)
+    {
+        var pending = await _db.PushDeliveries
+            .Include(x => x.Subscription)
+            .Where(x => x.Status == PushDeliveryStatus.Pending)
+            .ToListAsync(cancellationToken);
+        return pending
+            .Where(x => x.NextAttemptAt == null || x.NextAttemptAt <= now)
+            .OrderBy(x => x.CreatedAt)
+            .Take(batchSize)
+            .ToList();
+    }
+
+    public async Task SavePushDeliveryAsync(
+        PushDelivery delivery, CancellationToken cancellationToken = default)
+    {
+        _db.PushDeliveries.Update(delivery);
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task DeletePushSubscriptionByIdAsync(
+        Guid subscriptionId, CancellationToken cancellationToken = default)
+    {
+        var existing = await _db.PushSubscriptions
+            .FirstOrDefaultAsync(x => x.Id == subscriptionId, cancellationToken);
+        if (existing is null) return;
+        _db.PushSubscriptions.Remove(existing);
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
+    private sealed record HealthSampleRow(
+        DateTimeOffset SampledAt, bool OnlineState, int? BatteryPercent, string? SignalStrength);
 }

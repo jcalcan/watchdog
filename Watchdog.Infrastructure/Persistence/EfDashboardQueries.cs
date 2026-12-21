@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Watchdog.Core.Dashboard;
+using Watchdog.Core.Domain;
+using Watchdog.Core.Notifications;
 
 namespace Watchdog.Infrastructure.Persistence;
 
@@ -21,6 +23,15 @@ public sealed class EfDashboardQueries : IDashboardQueries
             .OrderBy(d => d.Name)
             .ToListAsync(cancellationToken);
 
+        // Active tracked conditions + preference threshold, for attention badges.
+        // Badges surface regardless of quiet hours/mutes/alert toggles.
+        var activeConditions = await _db.DeviceHealthConditions
+            .Where(c => c.HouseholdId == householdId && c.Active)
+            .ToListAsync(cancellationToken);
+        var pref = await _db.NotificationPreferences
+            .FirstOrDefaultAsync(p => p.HouseholdId == householdId, cancellationToken);
+        var lowBatteryThreshold = pref?.LowBatteryThreshold ?? 20;
+
         var views = new List<DeviceView>(devices.Count);
         foreach (var d in devices)
         {
@@ -29,7 +40,7 @@ public sealed class EfDashboardQueries : IDashboardQueries
             // cannot ORDER BY a DateTimeOffset; Postgres would order server-side.
             var samples = await _db.HealthSamples
                 .Where(s => s.DeviceId == d.Id)
-                .Select(s => new { s.SampledAt, s.BatteryPercent, s.SignalStrength })
+                .Select(s => new { s.SampledAt, s.OnlineState, s.BatteryPercent, s.SignalStrength })
                 .ToListAsync(cancellationToken);
 
             // Latest battery: newest sample that actually reported a battery value.
@@ -45,10 +56,70 @@ public sealed class EfDashboardQueries : IDashboardQueries
             views.Add(new DeviceView(
                 d.Id, d.RingDeviceId, d.Name, d.Kind, d.PowerType,
                 d.LastOnlineState, d.LastSeenAt, latestBattery, d.RemovedAt,
-                newest?.SignalStrength, newest?.SampledAt));
+                newest?.SignalStrength, newest?.SampledAt,
+                BuildAttention(d, samples.Select(x => new SampleRow(
+                    x.SampledAt, x.OnlineState, x.BatteryPercent, x.SignalStrength, string.Empty)).ToList(),
+                    activeConditions.Where(c => c.DeviceId == d.Id).ToList(),
+                    lowBatteryThreshold)));
         }
 
         return views;
+    }
+
+
+    /// <summary>
+    /// Attention badges for one device: tracked active conditions UNION conditions
+    /// derived from the latest honest samples. The derived half covers rows that
+    /// predate tracking (e.g. poor signal while alerts were off) so the badge
+    /// shows immediately, with Since = start of the trailing run of samples
+    /// satisfying the condition.
+    /// </summary>
+    private static IReadOnlyList<DeviceAttentionView> BuildAttention(
+        Device device,
+        List<SampleRow> samples,
+        List<DeviceHealthCondition> active,
+        int lowBatteryThreshold)
+    {
+        var byKind = new Dictionary<HealthConditionKind, DeviceAttentionView>();
+        foreach (var c in active)
+        {
+            byKind[c.Kind] = new DeviceAttentionView(
+                c.Kind.ToString(), HealthGuardian.KindLabel(c.Kind), c.Since, c.LastSampleAt);
+        }
+
+        var ordered = samples.OrderBy(x => x.SampledAt).ToList();
+        void Derive(HealthConditionKind kind, Func<SampleRow, bool?> satisfies)
+        {
+            // Walk newest-first over samples that carry this signal; stop at the
+            // first sample that honestly does not satisfy the condition.
+            DateTimeOffset? since = null;
+            DateTimeOffset? last = null;
+            for (var i = ordered.Count - 1; i >= 0; i--)
+            {
+                var v = satisfies(ordered[i]);
+                if (v is null) continue;
+                if (v == false) break;
+                since = ordered[i].SampledAt;
+                last ??= ordered[i].SampledAt;
+            }
+            if (since is not null && !byKind.ContainsKey(kind))
+            {
+                byKind[kind] = new DeviceAttentionView(
+                    kind.ToString(), HealthGuardian.KindLabel(kind), since.Value, last!.Value);
+            }
+        }
+
+        Derive(HealthConditionKind.Offline, x => !x.OnlineState);
+        Derive(HealthConditionKind.LowBattery,
+            x => x.BatteryPercent is { } b ? b <= lowBatteryThreshold : null);
+        Derive(HealthConditionKind.PoorSignal,
+            x => string.IsNullOrWhiteSpace(x.SignalStrength) ? null : HealthGuardian.IsPoorSignal(x.SignalStrength));
+
+        if (device.RemovedAt is not null)
+        {
+            return Array.Empty<DeviceAttentionView>();
+        }
+        return byKind.Values.OrderBy(a => a.Since).ToList();
     }
 
     public async Task<AlertPage> GetAlertsAsync(

@@ -101,6 +101,30 @@ public interface INotificationStore
     /// </summary>
     Task<IReadOnlyList<HealthAttention>> GetHealthAttentionAsync(
         Guid householdId, CancellationToken cancellationToken = default);
+
+    // --- Web Push ---
+
+    /// <summary>Upserts a browser push subscription by endpoint (household/user scoped).</summary>
+    Task UpsertPushSubscriptionAsync(PushSubscription subscription, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes this household's subscription for an endpoint. Returns true if removed.</summary>
+    Task<bool> DeletePushSubscriptionAsync(
+        Guid householdId, string endpoint, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<PushSubscription>> GetPushSubscriptionsAsync(
+        Guid householdId, CancellationToken cancellationToken = default);
+
+    /// <summary>Creates a delivery row; false when (dedupe_key, subscription) already exists.</summary>
+    Task<bool> TryCreatePushDeliveryAsync(PushDelivery delivery, CancellationToken cancellationToken = default);
+
+    /// <summary>Pending deliveries whose backoff elapsed, with Subscription loaded, oldest first.</summary>
+    Task<IReadOnlyList<PushDelivery>> GetDuePushDeliveriesAsync(
+        DateTimeOffset now, int batchSize, CancellationToken cancellationToken = default);
+
+    Task SavePushDeliveryAsync(PushDelivery delivery, CancellationToken cancellationToken = default);
+
+    /// <summary>Prunes an expired subscription by id (deliveries keep history via SetNull).</summary>
+    Task DeletePushSubscriptionByIdAsync(Guid subscriptionId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>Attention-summary row (safe fields only; device name, not Ring id).</summary>

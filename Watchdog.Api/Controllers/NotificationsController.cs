@@ -29,6 +29,7 @@ public sealed class NotificationsController : ControllerBase
 
     public sealed record PreferencesBody(
         bool EmailAlertsEnabled,
+        bool PushAlertsEnabled,
         string? QuietHoursStart,
         string? QuietHoursEnd,
         string? QuietHoursTimeZone,
@@ -41,6 +42,7 @@ public sealed class NotificationsController : ControllerBase
 
     public sealed record PreferencesView(
         bool EmailAlertsEnabled,
+        bool PushAlertsEnabled,
         string? QuietHoursStart,
         string? QuietHoursEnd,
         string? QuietHoursTimeZone,
@@ -65,6 +67,7 @@ public sealed class NotificationsController : ControllerBase
 
         return Ok(new PreferencesView(
             pref.EmailAlertsEnabled,
+            pref.PushAlertsEnabled,
             pref.QuietHoursStart?.ToString("HH:mm"),
             pref.QuietHoursEnd?.ToString("HH:mm"),
             pref.QuietHoursTimeZone,
@@ -128,6 +131,7 @@ public sealed class NotificationsController : ControllerBase
         {
             HouseholdId = _current.HouseholdId,
             EmailAlertsEnabled = body.EmailAlertsEnabled,
+            PushAlertsEnabled = body.PushAlertsEnabled,
             QuietHoursStart = start,
             QuietHoursEnd = end,
             QuietHoursTimeZone = string.IsNullOrWhiteSpace(body.QuietHoursTimeZone) ? null : body.QuietHoursTimeZone,

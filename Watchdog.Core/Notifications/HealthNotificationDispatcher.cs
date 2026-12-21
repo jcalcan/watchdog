@@ -23,18 +23,21 @@ public sealed class HealthNotificationDispatcher
     private readonly IClock _clock;
     private readonly ILogger<HealthNotificationDispatcher> _logger;
     private readonly string _dashboardUrl;
+    private readonly PushDeliveryDispatcher? _push;
 
     public HealthNotificationDispatcher(
         INotificationStore store,
         IEmailSender email,
         IClock clock,
         NotificationDispatcherOptions options,
-        ILogger<HealthNotificationDispatcher> logger)
+        ILogger<HealthNotificationDispatcher> logger,
+        PushDeliveryDispatcher? push = null)
     {
         _store = store;
         _email = email;
         _clock = clock;
         _logger = logger;
+        _push = push;
         _dashboardUrl = string.IsNullOrWhiteSpace(options.DashboardUrl) ? "/" : options.DashboardUrl!;
     }
 
@@ -138,14 +141,46 @@ public sealed class HealthNotificationDispatcher
             return await SuppressAsync(notification, SuppressionReason.DeviceMuted, cancellationToken);
         }
 
+        var deviceName = await _store.GetDeviceNameAsync(notification.DeviceId, cancellationToken) ?? "A device";
+        var label = HealthGuardian.Label(notification.Transition, deviceName);
+
+        // Push channel first (idempotent enqueue); email remains fallback.
+        var pushCovered = 0;
+        if (pref.PushAlertsEnabled && _push is not null)
+        {
+            pushCovered = await _push.EnqueueForHouseholdAsync(
+                notification.HouseholdId,
+                $"health:{notification.DedupeKey}",
+                new PushMessage($"Watchdog health: {label}", label, _dashboardUrl,
+                    $"health:{notification.DedupeKey}"),
+                cancellationToken);
+        }
+
+        if (!pref.EmailAlertsEnabled)
+        {
+            if (pushCovered > 0)
+            {
+                notification.Status = HealthNotificationStatus.Sent;
+                notification.SentAt = now;
+                await _store.SaveHealthNotificationAsync(notification, cancellationToken);
+                return true;
+            }
+            return await SuppressAsync(notification, SuppressionReason.EmailDisabled, cancellationToken);
+        }
+
         var email = await _store.GetOwnerEmailAsync(notification.HouseholdId, cancellationToken);
         if (string.IsNullOrWhiteSpace(email))
         {
+            if (pushCovered > 0)
+            {
+                notification.Status = HealthNotificationStatus.Sent;
+                notification.SentAt = now;
+                await _store.SaveHealthNotificationAsync(notification, cancellationToken);
+                return true;
+            }
             return await SuppressAsync(notification, SuppressionReason.NoRecipient, cancellationToken);
         }
 
-        var deviceName = await _store.GetDeviceNameAsync(notification.DeviceId, cancellationToken) ?? "A device";
-        var label = HealthGuardian.Label(notification.Transition, deviceName);
         var subject = $"Watchdog health: {label}";
         var body =
             $"{label}.\n\n" +
