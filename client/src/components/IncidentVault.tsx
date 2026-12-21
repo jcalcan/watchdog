@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   downloadIncidentExport,
   fetchIncidentDetail,
+  fetchIncidentMedia,
+  incidentMediaUrl,
   fetchIncidents,
   incidentSummaryText,
   isRemoved,
@@ -36,10 +38,9 @@ function deliveryPill(row: IncidentSummary) {
 }
 
 /**
- * Incident Vault: searchable/filterable incident history with a timeline
- * detail (alerts, health, delivery/suppression), copyable summary, and
- * JSON/CSV download. Media is honest: no fake clips, Ring clip availability
- * is stated as unknown.
+ * Incident Vault: searchable/filterable incident history with timeline,
+ * authenticated snapshot/clip media, copyable summary, and JSON/CSV/ZIP
+ * report download. Sensor-only incidents stay timeline-only.
  */
 export function IncidentVault({ devices, onSessionExpired }: IncidentVaultProps) {
   const [rows, setRows] = useState<IncidentSummary[]>([])
@@ -53,6 +54,7 @@ export function IncidentVault({ devices, onSessionExpired }: IncidentVaultProps)
   const [detail, setDetail] = useState<IncidentDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [mediaFetching, setMediaFetching] = useState(false)
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -109,6 +111,22 @@ export function IncidentVault({ devices, onSessionExpired }: IncidentVaultProps)
       setError(err instanceof Error ? err.message : 'Failed to load incident.')
     } finally {
       setDetailLoading(null)
+    }
+  }
+
+  async function requestMedia() {
+    if (!detail) return
+    setMediaFetching(true)
+    try {
+      setDetail(await fetchIncidentMedia(detail.groupId))
+    } catch (err: unknown) {
+      if (isSessionExpired(err)) {
+        onSessionExpired()
+        return
+      }
+      setError(err instanceof Error ? err.message : 'Failed to fetch media.')
+    } finally {
+      setMediaFetching(false)
     }
   }
 
@@ -238,6 +256,52 @@ export function IncidentVault({ devices, onSessionExpired }: IncidentVaultProps)
                     ))}
                   </ol>
                   <p className="wd-state-sub">{detail.mediaNote}</p>
+                  {detail.media?.length ? (
+                    <div className="wd-vault-media">
+                      {detail.media.map((item) => (
+                        <figure key={item.id} className="wd-vault-media-item">
+                          {item.status === 'ready' && item.kind === 'snapshot' ? (
+                            <img
+                              src={incidentMediaUrl(detail.groupId, item.id)}
+                              alt={`${item.deviceName} snapshot`}
+                              loading="lazy"
+                            />
+                          ) : item.status === 'ready' && item.kind === 'clip' ? (
+                            <video
+                              src={incidentMediaUrl(detail.groupId, item.id)}
+                              controls
+                              preload="metadata"
+                              aria-label={`${item.deviceName} clip`}
+                            />
+                          ) : (
+                            <div className="wd-vault-media-placeholder">
+                              {item.status === 'pending'
+                                ? 'Media pending'
+                                : 'Media unavailable'}
+                            </div>
+                          )}
+                          <figcaption>
+                            <strong>{item.deviceName} · {item.kind}</strong>
+                            <span>
+                              {item.status}
+                              {item.unavailableReason ? ` · ${item.unavailableReason}` : ''}
+                              {item.sizeBytes != null
+                                ? ` · ${(item.sizeBytes / 1024 / 1024).toFixed(1)} MB`
+                                : ''}
+                            </span>
+                            {item.status === 'ready' ? (
+                              <a
+                                href={incidentMediaUrl(detail.groupId, item.id, true)}
+                                download={item.fileName ?? undefined}
+                              >
+                                Download {item.kind}
+                              </a>
+                            ) : null}
+                          </figcaption>
+                        </figure>
+                      ))}
+                    </div>
+                  ) : null}
                   <div className="wd-vault-actions">
                     <button type="button" className="wd-btn wd-btn-secondary" onClick={copySummary}>
                       {copied ? 'Copied' : 'Copy summary'}
@@ -256,6 +320,23 @@ export function IncidentVault({ devices, onSessionExpired }: IncidentVaultProps)
                     >
                       Download CSV
                     </button>
+                    <button
+                      type="button"
+                      className="wd-btn wd-btn-secondary"
+                      onClick={() => downloadIncidentExport(detail.groupId, 'zip')}
+                    >
+                      Download report ZIP
+                    </button>
+                    {!detail.mediaNote.startsWith('Sensor-only') ? (
+                      <button
+                        type="button"
+                        className="wd-btn wd-btn-secondary"
+                        onClick={requestMedia}
+                        disabled={mediaFetching}
+                      >
+                        {mediaFetching ? 'Fetching…' : 'Fetch media'}
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               ) : null}

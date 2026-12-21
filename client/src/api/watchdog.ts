@@ -611,6 +611,25 @@ export interface IncidentTimelineEntry {
   deviceName: string | null;
 }
 
+export interface IncidentMedia {
+  id: string;
+  kind: "snapshot" | "clip" | string;
+  status: "pending" | "ready" | "unavailable" | string;
+  unavailableReason: string | null;
+  deviceName: string;
+  eventAt: string;
+  contentType: string | null;
+  fileName: string | null;
+  sizeBytes: number | null;
+  sha256: string | null;
+  mediaTimestampAt: string | null;
+  mediaDurationMs: number | null;
+  attemptCount: number;
+  nextAttemptAt: string | null;
+  fetchedAt: string | null;
+  expiresAt: string | null;
+}
+
 export interface IncidentDetail {
   groupId: string;
   startedAt: string;
@@ -621,6 +640,7 @@ export interface IncidentDetail {
   suppressedReason: string | null;
   notificationSentAt: string | null;
   mediaNote: string;
+  media: IncidentMedia[];
 }
 
 export interface IncidentFilter {
@@ -662,10 +682,32 @@ export function fetchIncidentDetail(
   );
 }
 
-/** Downloads the incident export (JSON or CSV) with session cookies attached. */
+/** Authenticated media URL for <img>/<video>; never a Ring/pre-signed URL. */
+export function incidentMediaUrl(
+  groupId: string,
+  mediaId: string,
+  download = false,
+): string {
+  const query = download ? "?download=true" : "";
+  return `${API_BASE_URL}/api/vault/incidents/${encodeURIComponent(groupId)}/media/${encodeURIComponent(mediaId)}${query}`;
+}
+
+/** Queues backfill/retry of camera media; returns the refreshed detail. */
+export async function fetchIncidentMedia(groupId: string): Promise<IncidentDetail> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request(
+    `/api/vault/incidents/${encodeURIComponent(groupId)}/media/fetch`,
+    { method: "POST", headers: { "X-CSRF-Token": csrf } },
+  );
+  if (!response.ok) throw new Error(`Media fetch failed: ${response.status}`);
+  const body = (await response.json()) as { detail: IncidentDetail };
+  return body.detail;
+}
+
+/** Downloads the incident export (JSON, CSV, or ZIP report) with cookies. */
 export async function downloadIncidentExport(
   groupId: string,
-  format: "json" | "csv",
+  format: "json" | "csv" | "zip",
 ): Promise<void> {
   const response = await request(
     `/api/vault/incidents/${encodeURIComponent(groupId)}/export?format=${format}`,
@@ -696,6 +738,13 @@ export function incidentSummaryText(detail: IncidentDetail): string {
     );
   }
   lines.push(detail.mediaNote);
+  for (const item of detail.media ?? []) {
+    lines.push(
+      `Media: ${item.deviceName} ${item.kind} ${item.status}` +
+        (item.fileName ? ` ${item.fileName}` : "") +
+        (item.unavailableReason ? ` (${item.unavailableReason})` : ""),
+    );
+  }
   lines.push("Watchdog is an independent project and is not endorsed by Ring.");
   return lines.join("\n");
 }

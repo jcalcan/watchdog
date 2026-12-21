@@ -113,7 +113,30 @@ describe('IncidentVault', () => {
     notificationStatus: 'suppressed',
     suppressedReason: 'snoozed_all',
     notificationSentAt: null,
-    mediaNote: 'No clip is stored in Watchdog. Ring clip availability for this incident is unknown.',
+    mediaNote: 'Snapshot and clip are stored in Watchdog and included in the report package.',
+    media: [
+      {
+        id: 'm-snap', kind: 'snapshot', status: 'ready', unavailableReason: null,
+        deviceName: 'Indoor cam', eventAt: summary.endedAt, contentType: 'image/jpeg',
+        fileName: 'snapshot.jpg', sizeBytes: 12345, sha256: 'abc',
+        mediaTimestampAt: summary.endedAt, mediaDurationMs: null, attemptCount: 1,
+        nextAttemptAt: null, fetchedAt: summary.endedAt, expiresAt: null,
+      },
+      {
+        id: 'm-clip', kind: 'clip', status: 'ready', unavailableReason: null,
+        deviceName: 'Indoor cam', eventAt: summary.endedAt, contentType: 'video/mp4',
+        fileName: 'clip.mp4', sizeBytes: 1048576, sha256: 'def',
+        mediaTimestampAt: summary.endedAt, mediaDurationMs: 30000, attemptCount: 1,
+        nextAttemptAt: null, fetchedAt: summary.endedAt, expiresAt: null,
+      },
+      {
+        id: 'm-pending', kind: 'clip', status: 'unavailable',
+        unavailableReason: 'recording_not_ready', deviceName: 'Indoor cam',
+        eventAt: summary.endedAt, contentType: null, fileName: null, sizeBytes: null,
+        sha256: null, mediaTimestampAt: null, mediaDurationMs: null, attemptCount: 4,
+        nextAttemptAt: null, fetchedAt: null, expiresAt: null,
+      },
+    ],
   }
 
   it('lists incidents, filters by search, and opens timeline detail', async () => {
@@ -136,10 +159,15 @@ describe('IncidentVault', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect(await screen.findByText('Contact opened')).toBeInTheDocument()
     expect(screen.getByText(/Suppressed \(snoozed_all\)/)).toBeInTheDocument()
-    expect(screen.getByText(/clip availability.*unknown/i)).toBeInTheDocument()
+    expect(screen.getByText(/included in the report package/i)).toBeInTheDocument()
+    expect(screen.getByAltText('Indoor cam snapshot')).toBeInTheDocument()
+    expect(screen.getByLabelText('Indoor cam clip')).toBeInTheDocument()
+    expect(screen.getByText(/recording_not_ready/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Copy summary' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Download JSON' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Download CSV' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Download report ZIP' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Fetch media' })).toBeInTheDocument()
   })
 
   it('summary text is shareable and honest about media', () => {
@@ -154,7 +182,8 @@ describe('IncidentVault', () => {
       ],
     })
     expect(text).toContain('Backdoor')
-    expect(text).toContain('unknown')
+    expect(text).toContain('snapshot ready')
+    expect(text).toContain('clip.mp4')
     expect(text).not.toContain('ring-')
   })
 })

@@ -514,6 +514,12 @@
 .wd-vault-entry-title { font-weight: 600; color: var(--wd-text); }
 .wd-vault-entry-detail { grid-column: 2; color: var(--wd-text-muted); font-size: var(--wd-fs-sm); }
 .wd-vault-actions { display: flex; flex-wrap: wrap; gap: var(--wd-space-2); }
+.wd-vault-media { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--wd-space-3); }
+.wd-vault-media-item { margin: 0; display: flex; flex-direction: column; gap: var(--wd-space-2); }
+.wd-vault-media-item img, .wd-vault-media-item video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--wd-radius); background: #111827; }
+.wd-vault-media-placeholder { aspect-ratio: 16 / 9; display: grid; place-items: center; border: 1px dashed var(--wd-border); border-radius: var(--wd-radius); color: var(--wd-text-muted); background: var(--wd-surface-muted, var(--wd-surface)); }
+.wd-vault-media-item figcaption { display: flex; flex-wrap: wrap; gap: var(--wd-space-2); align-items: baseline; color: var(--wd-text-muted); font-size: var(--wd-fs-sm); }
+.wd-vault-media-item figcaption strong { color: var(--wd-text); }
 @media (max-width: 560px) {
   .wd-vault-entry { grid-template-columns: 1fr; }
   .wd-vault-entry-detail { grid-column: 1; }

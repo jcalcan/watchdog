@@ -126,7 +126,8 @@ public class IncidentVaultTests
         Assert.Contains(detail.Timeline,
             t => t.Kind == "delivery" && t.Detail!.Contains("snoozed_all"));
         Assert.Contains(detail.Timeline, t => t.Kind == "push" && t.Detail!.StartsWith("Sent"));
-        Assert.Contains("unknown", detail.MediaNote, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Fetch media", detail.MediaNote, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(detail.Media);
         Assert.Equal(detail.Timeline.OrderBy(t => t.At).Select(t => t.At),
             detail.Timeline.Select(t => t.At));
 
