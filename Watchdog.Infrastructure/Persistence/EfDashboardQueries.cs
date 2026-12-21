@@ -313,6 +313,199 @@ public sealed class EfDashboardQueries : IDashboardQueries
         return new LinkStatusView(state, state == LinkStatus.Claimed ? link.LinkedAt : null, null);
     }
 
+
+    // --- Incident Vault ---------------------------------------------------
+    // Built entirely from existing rows (alerts, health conditions/notifications,
+    // incident notifications, push deliveries); no extra table. Every query is
+    // household-scoped and projects safe fields only: device NAMES, event
+    // labels, timestamps, delivery status/reason. Never Ring ids or payloads.
+
+    private sealed record VaultAlertRow(
+        Guid Id, Guid DeviceId, string DeviceName, string EventType, string? SubType,
+        DateTimeOffset? EventTimeUtc, DateTimeOffset CreatedAt, Guid GroupId)
+    {
+        /// <summary>Legacy empty-group alerts are singletons keyed by their own id.</summary>
+        public Guid EffectiveGroupId => GroupId == Guid.Empty ? Id : GroupId;
+    }
+
+    private async Task<List<VaultAlertRow>> LoadVaultAlertsAsync(
+        Guid householdId, CancellationToken cancellationToken)
+    {
+        var rows = await (
+            from a in _db.Alerts
+            where a.HouseholdId == householdId
+            join d in _db.Devices on a.DeviceId equals d.Id into dj
+            from d in dj.DefaultIfEmpty()
+            join e in _db.WebhookEvents on a.WebhookEventId equals e.Id into ej
+            from e in ej.DefaultIfEmpty()
+            select new
+            {
+                a.Id, a.DeviceId,
+                DeviceName = d != null ? d.Name : "Unknown device",
+                EventType = e != null ? e.EventType : (a.ReasonCodes ?? string.Empty),
+                SubType = e != null ? e.SubType : null,
+                EventTimeUtc = e != null ? e.EventTimeUtc : null,
+                a.CreatedAt, a.GroupId,
+            }).ToListAsync(cancellationToken);
+        return rows.Select(r => new VaultAlertRow(
+            r.Id, r.DeviceId, r.DeviceName, r.EventType, r.SubType,
+            r.EventTimeUtc, r.CreatedAt, r.GroupId)).ToList();
+    }
+
+    public async Task<IReadOnlyList<IncidentSummaryView>> GetIncidentsAsync(
+        Guid householdId, IncidentFilter filter, CancellationToken cancellationToken = default)
+    {
+        var alerts = await LoadVaultAlertsAsync(householdId, cancellationToken);
+        var notifications = await _db.IncidentNotifications
+            .AsNoTracking().Where(n => n.HouseholdId == householdId)
+            .ToListAsync(cancellationToken);
+        var byGroup = notifications.GroupBy(n => n.GroupId)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var incidents = alerts
+            .GroupBy(a => a.EffectiveGroupId)
+            .Select(g => new
+            {
+                GroupId = g.Key,
+                Alerts = g.OrderBy(a => a.CreatedAt).ToList(),
+                StartedAt = g.Min(a => a.CreatedAt),
+                EndedAt = g.Max(a => a.CreatedAt),
+            })
+            .Where(i => filter.DeviceId is null || i.Alerts.Any(a => a.DeviceId == filter.DeviceId))
+            .Where(i => string.IsNullOrWhiteSpace(filter.EventType)
+                || i.Alerts.Any(a => string.Equals(a.EventType, filter.EventType, StringComparison.OrdinalIgnoreCase)))
+            .Where(i => filter.From is null || i.StartedAt >= filter.From.Value)
+            .Where(i => filter.To is null || i.StartedAt <= filter.To.Value)
+            .Where(i => MatchesSearch(i.Alerts, filter.Search))
+            .OrderByDescending(i => i.StartedAt)
+            .Take(Math.Clamp(filter.Limit, 1, DashboardLimits.MaxIncidents))
+            .Select(i =>
+            {
+                byGroup.TryGetValue(i.GroupId, out var n);
+                return new IncidentSummaryView(
+                    i.GroupId, i.StartedAt, i.EndedAt, i.Alerts.Count,
+                    i.Alerts.Select(a => a.DeviceName).Distinct().ToList(),
+                    i.Alerts.Select(a => a.EventType).Distinct().ToList(),
+                    n?.Status.ToString().ToLowerInvariant(), n?.SuppressedReason);
+            })
+            .ToList();
+        return incidents;
+    }
+
+    private static bool MatchesSearch(List<VaultAlertRow> alerts, string? search)
+    {
+        if (string.IsNullOrWhiteSpace(search)) return true;
+        var q = search.Trim();
+        return alerts.Any(a =>
+            a.DeviceName.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || a.EventType.Contains(q, StringComparison.OrdinalIgnoreCase)
+            || NotificationService.EventLabel(a.EventType).Contains(q, StringComparison.OrdinalIgnoreCase)
+            || (a.SubType?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false));
+    }
+
+    public async Task<IncidentDetailView?> GetIncidentDetailAsync(
+        Guid householdId, Guid groupId, CancellationToken cancellationToken = default)
+    {
+        var alerts = (await LoadVaultAlertsAsync(householdId, cancellationToken))
+            .Where(a => a.EffectiveGroupId == groupId)
+            .OrderBy(a => a.CreatedAt)
+            .ToList();
+        if (alerts.Count == 0)
+        {
+            return null; // unknown group, or another household's incident
+        }
+        var started = alerts.Min(a => a.CreatedAt);
+        var ended = alerts.Max(a => a.CreatedAt);
+        var deviceIds = alerts.Select(a => a.DeviceId).Distinct().ToHashSet();
+        var deviceNames = alerts.GroupBy(a => a.DeviceId)
+            .ToDictionary(g => g.Key, g => g.First().DeviceName);
+
+        var timeline = new List<IncidentTimelineEntry>();
+        foreach (var a in alerts)
+        {
+            var label = NotificationService.EventLabel(a.EventType);
+            timeline.Add(new IncidentTimelineEntry(
+                a.EventTimeUtc ?? a.CreatedAt, "alert",
+                string.IsNullOrWhiteSpace(a.SubType) ? label : $"{label} ({a.SubType})",
+                null, a.DeviceName));
+        }
+
+        // Health conditions on the incident's devices overlapping the window.
+        var conditions = await _db.DeviceHealthConditions
+            .AsNoTracking()
+            .Where(c => c.HouseholdId == householdId && deviceIds.Contains(c.DeviceId))
+            .ToListAsync(cancellationToken);
+        foreach (var c in conditions.Where(c =>
+            c.Since <= ended && (c.ResolvedAt is null || c.ResolvedAt.Value >= started)))
+        {
+            var name = deviceNames.GetValueOrDefault(c.DeviceId, "Unknown device");
+            timeline.Add(new IncidentTimelineEntry(
+                c.Since, "health", $"{name}: {HealthGuardian.KindLabel(c.Kind)}",
+                c.Active ? "Still active" : $"Resolved {c.ResolvedAt:yyyy-MM-dd HH:mm} UTC", name));
+        }
+
+        // Health notification delivery/suppression during the window.
+        var healthNotes = await _db.HealthNotifications
+            .AsNoTracking()
+            .Where(n => n.HouseholdId == householdId && deviceIds.Contains(n.DeviceId))
+            .ToListAsync(cancellationToken);
+        foreach (var n in healthNotes.Where(n => n.OccurredAt >= started && n.OccurredAt <= ended))
+        {
+            var name = deviceNames.GetValueOrDefault(n.DeviceId, "Unknown device");
+            timeline.Add(new IncidentTimelineEntry(
+                n.OccurredAt, "health_delivery",
+                HealthGuardian.Label(n.Transition, name),
+                DeliveryDetail(n.Status.ToString(), n.SuppressedReason, n.SentAt), name));
+        }
+
+        // Incident notification + push delivery history.
+        var notification = await _db.IncidentNotifications
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                n => n.HouseholdId == householdId && n.GroupId == groupId, cancellationToken);
+        if (notification is not null)
+        {
+            timeline.Add(new IncidentTimelineEntry(
+                notification.SentAt ?? notification.FirstEventAt, "delivery",
+                "Incident notification",
+                DeliveryDetail(notification.Status.ToString(),
+                    notification.SuppressedReason, notification.SentAt),
+                null));
+        }
+        var pushKey = $"incident:{groupId:N}";
+        var pushes = await _db.PushDeliveries
+            .AsNoTracking()
+            .Where(x => x.HouseholdId == householdId && x.DedupeKey == pushKey)
+            .ToListAsync(cancellationToken);
+        foreach (var push in pushes)
+        {
+            timeline.Add(new IncidentTimelineEntry(
+                push.SentAt ?? push.CreatedAt, "push", "Phone push",
+                DeliveryDetail(push.Status.ToString(), null, push.SentAt), null));
+        }
+
+        return new IncidentDetailView(
+            groupId, started, ended,
+            alerts.Select(a => new AlertView(
+                a.Id, a.DeviceName, a.EventType, a.SubType, a.EventTimeUtc, a.CreatedAt, groupId)).ToList(),
+            timeline.OrderBy(t => t.At).ToList(),
+            notification?.Status.ToString().ToLowerInvariant(),
+            notification?.SuppressedReason,
+            notification?.SentAt,
+            "No clip is stored in Watchdog. Ring clip availability for this incident is unknown.");
+    }
+
+    private static string DeliveryDetail(string status, string? reason, DateTimeOffset? sentAt) =>
+        status.ToLowerInvariant() switch
+        {
+            "sent" => sentAt is { } at ? $"Sent {at:yyyy-MM-dd HH:mm} UTC" : "Sent",
+            "suppressed" => $"Suppressed ({reason ?? "unspecified"})",
+            "failed" => "Delivery failed",
+            "pending" => "Pending delivery",
+            "pruned" => "Subscription expired and was removed",
+            var other => other,
+        };
+
     private async Task<bool> OwnsDeviceAsync(Guid householdId, Guid deviceId, CancellationToken ct) =>
         await _db.Devices.AnyAsync(d => d.Id == deviceId && d.HouseholdId == householdId, ct);
 

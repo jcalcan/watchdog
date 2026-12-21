@@ -142,7 +142,65 @@ public interface IDashboardQueries
     /// </summary>
     Task<LinkStatusView> GetLinkStatusAsync(
         Guid householdId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Incident Vault list: incidents newest-first, filtered by device, event
+    /// type, date range, and free-text search over device name / event type /
+    /// sub-type. Household-scoped, safe fields only.
+    /// </summary>
+    Task<IReadOnlyList<IncidentSummaryView>> GetIncidentsAsync(
+        Guid householdId, IncidentFilter filter, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Incident Vault detail for one group, or null when the group does not
+    /// belong to the household. Legacy empty-group alerts resolve by alert id.
+    /// </summary>
+    Task<IncidentDetailView?> GetIncidentDetailAsync(
+        Guid householdId, Guid groupId, CancellationToken cancellationToken = default);
 }
+
+// --- Incident Vault -------------------------------------------------------
+
+/// <summary>Vault list filter. All fields optional; dates bound incident start.</summary>
+public sealed record IncidentFilter(
+    Guid? DeviceId, string? EventType, DateTimeOffset? From, DateTimeOffset? To,
+    string? Search, int Limit);
+
+/// <summary>One incident in the vault list (safe fields only).</summary>
+public sealed record IncidentSummaryView(
+    Guid GroupId,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    int EventCount,
+    IReadOnlyList<string> DeviceNames,
+    IReadOnlyList<string> EventTypes,
+    string? NotificationStatus,
+    string? SuppressedReason);
+
+/// <summary>One entry on an incident timeline (alert, health, or delivery).</summary>
+public sealed record IncidentTimelineEntry(
+    DateTimeOffset At,
+    string Kind,
+    string Title,
+    string? Detail,
+    string? DeviceName);
+
+/// <summary>
+/// Durable incident detail: grouped alerts, overlapping health conditions, and
+/// notification delivery/suppression history on one timeline. Media is honest:
+/// Watchdog stores no clips and Ring clip availability is unknown unless Ring
+/// API data says otherwise, so <see cref="MediaNote"/> states that plainly.
+/// </summary>
+public sealed record IncidentDetailView(
+    Guid GroupId,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    IReadOnlyList<AlertView> Alerts,
+    IReadOnlyList<IncidentTimelineEntry> Timeline,
+    string? NotificationStatus,
+    string? SuppressedReason,
+    DateTimeOffset? NotificationSentAt,
+    string MediaNote);
 
 /// <summary>Limits for dashboard chart queries.</summary>
 public static class DashboardLimits
@@ -155,6 +213,9 @@ public static class DashboardLimits
 
     /// <summary>Hard upper bound on an alerts page, so a caller cannot ask for everything.</summary>
     public const int MaxAlerts = 200;
+
+    /// <summary>Hard upper bound on vault incidents returned per query.</summary>
+    public const int MaxIncidents = 100;
 }
 
 /// <summary>
