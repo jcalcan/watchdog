@@ -34,4 +34,20 @@ public class MagicLinkToken
     /// Null means redirect to the default dashboard path.
     /// </summary>
     public string? ReturnPath { get; set; }
+
+    /// <summary>
+    /// Lowercase hex SHA-256 of the 6-digit sign-in code bound to this token
+    /// (salted with the token id and email), or null for rows issued before
+    /// codes existed. The code lets a user sign in inside the installed PWA,
+    /// where a magic link would open the system browser instead and the
+    /// session would not transfer. Same 15-minute expiry and single use as
+    /// the link: redeeming either consumes the row.
+    /// </summary>
+    public string? CodeHash { get; set; }
+
+    /// <summary>
+    /// Failed code-verification attempts against this token. Once this reaches
+    /// the service limit the code is dead (the high-entropy link still works).
+    /// </summary>
+    public int CodeAttempts { get; set; }
 }

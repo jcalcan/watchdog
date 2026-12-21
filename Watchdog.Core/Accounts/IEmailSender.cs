@@ -9,8 +9,14 @@ namespace Watchdog.Core.Accounts;
 /// </summary>
 public interface IEmailSender
 {
-    /// <summary>Sends the magic-link sign-in email to <paramref name="toEmail"/>.</summary>
-    Task SendMagicLinkAsync(string toEmail, string magicLinkUrl, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// Sends the sign-in email to <paramref name="toEmail"/> carrying BOTH the
+    /// magic link and the 6-digit <paramref name="signInCode"/> (for signing in
+    /// inside the installed PWA, where links open the system browser).
+    /// </summary>
+    Task SendMagicLinkAsync(
+        string toEmail, string magicLinkUrl, string signInCode,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Sends a single incident-summary email. <paramref name="subject"/> and

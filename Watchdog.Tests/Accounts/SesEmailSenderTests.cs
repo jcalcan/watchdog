@@ -25,12 +25,13 @@ public class SesEmailSenderTests
         var fake = new FakeSesClient { MessageIdToReturn = "ses-msg-123" };
         var sender = new SesEmailSender(fake, ValidOptions(), NullLogger<SesEmailSender>.Instance);
 
-        await sender.SendMagicLinkAsync("user@example.com", "https://watchdog.example/auth/verify?token=abc");
+        await sender.SendMagicLinkAsync("user@example.com", "https://watchdog.example/auth/verify?token=abc", "123456");
 
         var req = Assert.Single(fake.SentRequests);
         Assert.Equal("Watchdog <noreply@watchdog.example>", req.FromEmailAddress);
         Assert.Equal(new List<string> { "user@example.com" }, req.Destination.ToAddresses);
-        Assert.Contains("sign in to Watchdog", req.Content.Simple.Body.Text.Data);
+        Assert.Contains("123456", req.Content.Simple.Body.Text.Data);
+        Assert.Contains("sign-in code", req.Content.Simple.Body.Text.Data);
         Assert.Contains("https://watchdog.example/auth/verify?token=abc", req.Content.Simple.Body.Text.Data);
     }
 
@@ -44,7 +45,7 @@ public class SesEmailSenderTests
         var sender = new SesEmailSender(fake, ValidOptions(), NullLogger<SesEmailSender>.Instance);
 
         var ex = await Assert.ThrowsAsync<EmailSendException>(
-            () => sender.SendMagicLinkAsync("user@example.com", "https://watchdog.example/x"));
+            () => sender.SendMagicLinkAsync("user@example.com", "https://watchdog.example/x", "123456"));
         Assert.IsAssignableFrom<AmazonSimpleEmailServiceV2Exception>(ex.InnerException);
     }
 
@@ -65,7 +66,7 @@ public class SesEmailSenderTests
         // to the injected client abstraction.
         var fake = new FakeSesClient { MessageIdToReturn = "id-1" };
         var sender = new SesEmailSender(fake, ValidOptions(), NullLogger<SesEmailSender>.Instance);
-        await sender.SendMagicLinkAsync("a@b.c", "https://x/y");
+        await sender.SendMagicLinkAsync("a@b.c", "https://x/y", "123456");
         Assert.Equal(1, fake.SendCount);
     }
 }

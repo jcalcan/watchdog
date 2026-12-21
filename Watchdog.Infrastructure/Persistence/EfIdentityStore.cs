@@ -25,6 +25,20 @@ public sealed class EfIdentityStore : IIdentityStore
         await _db.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<MagicLinkToken>> FindUnconsumedMagicLinksByEmailAsync(
+        string email, CancellationToken cancellationToken = default) =>
+        await _db.MagicLinkTokens
+            .Where(t => t.Email == email && t.ConsumedAt == null)
+            .ToListAsync(cancellationToken);
+
+    public async Task RecordCodeAttemptsAsync(
+        IReadOnlyList<MagicLinkToken> tokens, CancellationToken cancellationToken = default)
+    {
+        // Tokens are tracked entities from the lookup above; their CodeAttempts
+        // increments were applied by the caller.
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<int> CountRecentMagicLinksAsync(string email, DateTimeOffset since, CancellationToken cancellationToken = default)
     {
         // Filter server-side on the equality predicate; compare the timestamp in

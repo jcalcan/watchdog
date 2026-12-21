@@ -62,6 +62,8 @@ internal sealed class MagicLinkTokenConfiguration : IEntityTypeConfiguration<Mag
         builder.Property(t => t.ExpiresAt).HasColumnName("expires_at").AsUtcTimestamp(_isNpgsql);
         builder.Property(t => t.ConsumedAt).HasColumnName("consumed_at").AsUtcTimestamp(_isNpgsql);
         builder.Property(t => t.ReturnPath).HasColumnName("return_path").HasMaxLength(512);
+        builder.Property(t => t.CodeHash).HasColumnName("code_hash");
+        builder.Property(t => t.CodeAttempts).HasColumnName("code_attempts").IsRequired().HasDefaultValue(0);
 
         builder.HasIndex(t => t.TokenHash).IsUnique().HasDatabaseName("ux_magic_link_tokens_token_hash");
         builder.HasIndex(t => t.Email).HasDatabaseName("ix_magic_link_tokens_email");

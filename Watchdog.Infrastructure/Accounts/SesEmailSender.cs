@@ -50,7 +50,8 @@ public sealed class SesEmailSender : IEmailSender
     }
 
     public async Task SendMagicLinkAsync(
-        string toEmail, string magicLinkUrl, CancellationToken cancellationToken = default)
+        string toEmail, string magicLinkUrl, string signInCode,
+        CancellationToken cancellationToken = default)
     {
         var from = string.IsNullOrWhiteSpace(_options.FromName)
             ? _options.FromAddress!
@@ -64,14 +65,18 @@ public sealed class SesEmailSender : IEmailSender
             {
                 Simple = new Message
                 {
-                    Subject = new Content { Data = "Your Watchdog sign-in link" },
+                    Subject = new Content { Data = "Your Watchdog sign-in code and link" },
                     Body = new Body
                     {
                         Text = new Content
                         {
                             Data =
-                                "Use this link to sign in to Watchdog. It expires in 15 minutes " +
-                                "and can be used once:\n\n" + magicLinkUrl +
+                                "Your Watchdog sign-in code is:\n\n" + signInCode +
+                                "\n\nEnter it in Watchdog (use the code if you opened the " +
+                                "installed app, since links open your browser instead). " +
+                                "Or use this link to sign in:\n\n" + magicLinkUrl +
+                                "\n\nThe code and link expire in 15 minutes and can each " +
+                                "be used once; using one cancels the other." +
                                 "\n\nIf you didn't request this, you can ignore this email.\n\n" +
                                 "Watchdog is an independent project and is not endorsed by Ring.",
                         },

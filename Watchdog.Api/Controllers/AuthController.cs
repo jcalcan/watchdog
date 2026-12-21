@@ -8,8 +8,9 @@ namespace Watchdog.Api.Controllers;
 
 /// <summary>
 /// Passwordless (email magic link) authentication endpoints.
-///   POST /auth/request-link : request a sign-in link (always neutral response).
+///   POST /auth/request-link : request a sign-in link + code (always neutral).
 ///   GET  /auth/verify       : redeem a link, set a rotated session cookie.
+///   POST /auth/verify-code  : redeem the 6-digit code (PWA sign-in).
 ///   POST /auth/signout      : revoke the current session.
 ///   GET  /auth/me           : who am I (for the client).
 /// </summary>
@@ -53,7 +54,7 @@ public sealed class AuthController : ControllerBase
         if (email.Length == 0 || !email.Contains('@'))
         {
             // Still neutral: do not distinguish "bad format" from "no account".
-            return Accepted(new { message = "If that email can sign in, a link is on its way." });
+            return Accepted(new { message = "If that email can sign in, a code and link are on their way." });
         }
 
         string BuildUrl(string token)
@@ -69,7 +70,7 @@ public sealed class AuthController : ControllerBase
         await _identity.RequestMagicLinkAsync(
             email, BuildUrl, cancellationToken, returnPath: body?.ReturnPath);
 
-        return Accepted(new { message = "If that email can sign in, a link is on its way." });
+        return Accepted(new { message = "If that email can sign in, a code and link are on their way." });
     }
 
     /// <summary>
@@ -105,15 +106,7 @@ public sealed class AuthController : ControllerBase
             return Redirect("/?error=link");
         }
 
-        // Rotate: a brand-new session token is set now (no pre-sign-in session to carry over).
-        var dev = _env.IsDevelopment();
-        Response.Cookies.Append(SessionCookie.Name, result.SessionToken,
-            SessionCookie.Build(dev, result.SessionExpiresAt));
-
-        // Issue a CSRF token paired with this session.
-        var csrf = NewCsrfToken();
-        Response.Cookies.Append(SessionCookie.CsrfCookieName, csrf,
-            SessionCookie.Csrf(dev, result.SessionExpiresAt));
+        IssueSessionCookies(result);
 
         if (wantsJson)
         {
@@ -125,6 +118,58 @@ public sealed class AuthController : ControllerBase
         // A pending /ring/link?nonce&time resumes the Ring claim automatically.
         var destination = string.IsNullOrEmpty(result.ReturnPath) ? DefaultReturnPath : result.ReturnPath;
         return Redirect(destination);
+    }
+
+    public sealed record VerifyCodeBody(string? Email, string? Code);
+
+    /// <summary>
+    /// Redeems the 6-digit sign-in code emailed alongside the magic link. This
+    /// is the installed-PWA path: the code is typed into the app itself, so the
+    /// session cookie lands in the app instead of the system browser a link
+    /// would open. Pre-session like request-link, so there is no session CSRF
+    /// token to check yet; the JSON body + SameSite=Lax session cookie posture
+    /// matches the existing auth endpoints, and the controller-wide per-IP auth
+    /// rate limit applies. On success it sets the same rotated session + CSRF
+    /// cookies as link verify and returns the bound return path (e.g. a pending
+    /// /ring/link claim) for the client to navigate to. Every failure (unknown
+    /// email, wrong/expired/reused/locked code) is the same neutral 400.
+    /// </summary>
+    [HttpPost("verify-code")]
+    public async Task<IActionResult> VerifyCode(
+        [FromBody] VerifyCodeBody body, CancellationToken cancellationToken)
+    {
+        var result = await _identity.VerifySignInCodeAsync(
+            body?.Email, body?.Code, cancellationToken);
+        if (!result.Success || result.SessionToken is null)
+        {
+            return Problem(
+                title: "Invalid or expired code",
+                detail: "This sign-in code is invalid, expired, or already used. Request a new one.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        IssueSessionCookies(result);
+        return Ok(new
+        {
+            signedIn = true,
+            householdId = result.HouseholdId,
+            returnPath = result.ReturnPath,
+        });
+    }
+
+    /// <summary>
+    /// Sets a brand-new session cookie (rotation: no pre-sign-in session carries
+    /// over) plus the CSRF cookie paired with it.
+    /// </summary>
+    private void IssueSessionCookies(Watchdog.Core.Accounts.SignInResult result)
+    {
+        var dev = _env.IsDevelopment();
+        Response.Cookies.Append(SessionCookie.Name, result.SessionToken!,
+            SessionCookie.Build(dev, result.SessionExpiresAt));
+
+        var csrf = NewCsrfToken();
+        Response.Cookies.Append(SessionCookie.CsrfCookieName, csrf,
+            SessionCookie.Csrf(dev, result.SessionExpiresAt));
     }
 
     /// <summary>

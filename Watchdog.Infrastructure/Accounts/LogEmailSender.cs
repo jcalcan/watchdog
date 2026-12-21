@@ -14,11 +14,14 @@ public sealed class LogEmailSender : IEmailSender
     private readonly ILogger<LogEmailSender> _logger;
     public LogEmailSender(ILogger<LogEmailSender> logger) => _logger = logger;
 
-    public Task SendMagicLinkAsync(string toEmail, string magicLinkUrl, CancellationToken cancellationToken = default)
+    public Task SendMagicLinkAsync(
+        string toEmail, string magicLinkUrl, string signInCode,
+        CancellationToken cancellationToken = default)
     {
-        // Local only: print the link so a developer can click it. In production a
-        // real provider is required (see AddIdentity / composition root).
-        _logger.LogInformation("[DEV magic link] to={Email} url={Url}", toEmail, magicLinkUrl);
+        // Local only: print the link and code so a developer can sign in. In
+        // production a real provider is required (see AddIdentity / composition root).
+        _logger.LogInformation(
+            "[DEV magic link] to={Email} url={Url} code={Code}", toEmail, magicLinkUrl, signInCode);
         return Task.CompletedTask;
     }
 

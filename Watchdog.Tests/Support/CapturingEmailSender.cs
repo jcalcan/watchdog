@@ -11,10 +11,10 @@ namespace Watchdog.Tests.Support;
 public sealed class CapturingEmailSender : IEmailSender
 {
     private readonly object _gate = new();
-    private readonly List<(string Email, string Url)> _sent = new();
+    private readonly List<(string Email, string Url, string Code)> _sent = new();
     private readonly List<(string Email, string Subject, string Body)> _incidents = new();
 
-    public IReadOnlyList<(string Email, string Url)> Sent
+    public IReadOnlyList<(string Email, string Url, string Code)> Sent
     {
         get { lock (_gate) { return _sent.ToList(); } }
     }
@@ -31,9 +31,11 @@ public sealed class CapturingEmailSender : IEmailSender
     /// </summary>
     public int FailIncidentSends { get; set; }
 
-    public Task SendMagicLinkAsync(string toEmail, string magicLinkUrl, CancellationToken cancellationToken = default)
+    public Task SendMagicLinkAsync(
+        string toEmail, string magicLinkUrl, string signInCode,
+        CancellationToken cancellationToken = default)
     {
-        lock (_gate) { _sent.Add((toEmail, magicLinkUrl)); }
+        lock (_gate) { _sent.Add((toEmail, magicLinkUrl, signInCode)); }
         return Task.CompletedTask;
     }
 
@@ -50,6 +52,13 @@ public sealed class CapturingEmailSender : IEmailSender
             _incidents.Add((toEmail, subject, bodyText));
         }
         return Task.CompletedTask;
+    }
+
+    /// <summary>Returns the 6-digit code from the most recent email to an address, or null.</summary>
+    public string? LastCodeFor(string email)
+    {
+        var normalized = IdentityService.Normalize(email);
+        return Sent.Where(s => s.Email == normalized).Select(s => s.Code).LastOrDefault();
     }
 
     /// <summary>Returns the raw token from the most recent link sent to an email, or null.</summary>

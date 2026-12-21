@@ -44,6 +44,13 @@ public sealed class IdentityService
 
     /// <summary>Max magic-link requests per email within the rate window.</summary>
     public const int MaxLinksPerEmailWindow = 5;
+
+    /// <summary>
+    /// Max failed sign-in-code attempts per issued token before its code is
+    /// dead. A 6-digit code has only 10^6 values, so this cap (plus the
+    /// per-email issue rate limit and 15-minute expiry) is what makes it safe.
+    /// </summary>
+    public const int MaxCodeAttempts = 5;
     public static readonly TimeSpan RateWindow = TimeSpan.FromMinutes(15);
 
     private readonly IIdentityStore _store;
@@ -81,11 +88,15 @@ public sealed class IdentityService
         }
 
         var rawToken = GenerateToken();
+        var tokenId = Guid.NewGuid();
+        var signInCode = GenerateSignInCode();
         var token = new MagicLinkToken
         {
-            Id = Guid.NewGuid(),
+            Id = tokenId,
             Email = email,
             TokenHash = Sha256Hex(rawToken),
+            CodeHash = CodeHashFor(tokenId, email, signInCode),
+            CodeAttempts = 0,
             CreatedAt = now,
             ExpiresAt = now + MagicLinkLifetime,
             ConsumedAt = null,
@@ -96,7 +107,7 @@ public sealed class IdentityService
         };
         await _store.AddMagicLinkAsync(token, cancellationToken);
 
-        await _email.SendMagicLinkAsync(email, buildUrl(rawToken), cancellationToken);
+        await _email.SendMagicLinkAsync(email, buildUrl(rawToken), signInCode, cancellationToken);
         return MagicLinkRequestOutcome.Issued;
     }
 
@@ -124,6 +135,65 @@ public sealed class IdentityService
             return SignInResult.Fail();
         }
 
+        return await CompleteSignInAsync(token, now, cancellationToken);
+    }
+
+    /// <summary>
+    /// Verifies a 6-digit sign-in code for an email (the PWA path: the code is
+    /// typed into the installed app, so the session lands in the app instead of
+    /// the system browser a magic link would open). The code shares the token
+    /// row, 15-minute expiry, and single use with its link: redeeming either
+    /// consumes both. A wrong code counts an attempt against every live token
+    /// for the email, and a token's code dies after
+    /// <see cref="MaxCodeAttempts"/> failures. Unknown email, wrong, expired,
+    /// reused, and locked-out codes are indistinguishable to the caller.
+    /// </summary>
+    public async Task<SignInResult> VerifySignInCodeAsync(
+        string? rawEmail, string? rawCode, CancellationToken cancellationToken = default)
+    {
+        var email = Normalize(rawEmail);
+        var code = (rawCode ?? string.Empty).Trim();
+        if (email.Length == 0 || code.Length != 6 || !code.All(char.IsAsciiDigit))
+        {
+            return SignInResult.Fail();
+        }
+
+        var now = _clock.UtcNow;
+        var candidates = (await _store.FindUnconsumedMagicLinksByEmailAsync(email, cancellationToken))
+            .Where(t => t.ExpiresAt > now && t.CodeHash is not null && t.CodeAttempts < MaxCodeAttempts)
+            .ToList();
+        if (candidates.Count == 0)
+        {
+            return SignInResult.Fail();
+        }
+
+        var match = candidates.FirstOrDefault(t =>
+            CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(t.CodeHash!),
+                Encoding.UTF8.GetBytes(CodeHashFor(t.Id, email, code))));
+        if (match is null)
+        {
+            // Count the failure against every live code for this email so
+            // guessing cannot rotate across simultaneously issued codes.
+            foreach (var candidate in candidates)
+            {
+                candidate.CodeAttempts++;
+            }
+            await _store.RecordCodeAttemptsAsync(candidates, cancellationToken);
+            _logger.LogWarning("Sign-in code verification failed for an email.");
+            return SignInResult.Fail();
+        }
+
+        return await CompleteSignInAsync(match, now, cancellationToken);
+    }
+
+    /// <summary>
+    /// Consumes the token (single use for link and code alike), finds-or-creates
+    /// the user + household, and mints the session. Shared by both verify paths.
+    /// </summary>
+    private async Task<SignInResult> CompleteSignInAsync(
+        MagicLinkToken token, DateTimeOffset now, CancellationToken cancellationToken)
+    {
         // Single use: consume before issuing the session.
         await _store.ConsumeMagicLinkAsync(token, now, cancellationToken);
 
@@ -223,6 +293,18 @@ public sealed class IdentityService
 
     /// <summary>Normalizes an email for comparison and storage (trim + lowercase).</summary>
     public static string Normalize(string? email) => (email ?? string.Empty).Trim().ToLowerInvariant();
+
+    /// <summary>Uniform 6-digit code (000000-999999) from the CSPRNG.</summary>
+    private static string GenerateSignInCode() =>
+        RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+
+    /// <summary>
+    /// Hash of a sign-in code salted with the token id and email, so the stored
+    /// value cannot be rainbow-tabled across tokens and a code only ever
+    /// matches the token (and email) it was issued for.
+    /// </summary>
+    private static string CodeHashFor(Guid tokenId, string email, string code) =>
+        Sha256Hex($"{tokenId:N}:{email}:{code}");
 
     /// <summary>256 bits of CSPRNG entropy, URL-safe Base64 (no padding).</summary>
     private static string GenerateToken()

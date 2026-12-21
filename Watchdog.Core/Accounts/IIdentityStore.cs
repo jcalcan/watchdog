@@ -20,6 +20,17 @@ public interface IIdentityStore
     /// <summary>Marks a magic-link token consumed at <paramref name="consumedAt"/> (single use).</summary>
     Task ConsumeMagicLinkAsync(MagicLinkToken token, DateTimeOffset consumedAt, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// All unconsumed magic-link tokens for an email (code verification checks
+    /// the presented code against each; expiry/attempts are judged by caller).
+    /// </summary>
+    Task<IReadOnlyList<MagicLinkToken>> FindUnconsumedMagicLinksByEmailAsync(
+        string email, CancellationToken cancellationToken = default);
+
+    /// <summary>Persists code-attempt increments on the given tokens.</summary>
+    Task RecordCodeAttemptsAsync(
+        IReadOnlyList<MagicLinkToken> tokens, CancellationToken cancellationToken = default);
+
     /// <summary>Counts magic-link requests for an email since <paramref name="since"/> (rate limiting).</summary>
     Task<int> CountRecentMagicLinksAsync(string email, DateTimeOffset since, CancellationToken cancellationToken = default);
 
