@@ -505,8 +505,18 @@ public sealed class EfDashboardQueries : IDashboardQueries
                 DeliveryDetail(push.Status.ToString(), null, push.SentAt), null));
         }
 
-        var mediaRows = await _db.IncidentMedia.AsNoTracking().Include(m => m.Device)
+        // Project metadata in SQL: detail views must never materialize the
+        // stored snapshot/clip bytes (bytea) just to render status.
+        var mediaRows = await _db.IncidentMedia.AsNoTracking()
             .Where(m => m.HouseholdId == householdId && m.GroupId == groupId)
+            .Select(m => new
+            {
+                m.Id, m.Kind, m.Status, m.UnavailableReason, m.DeviceId,
+                DeviceName = m.Device != null ? m.Device.Name : null,
+                m.EventAt, m.ContentType, m.FileName, m.SizeBytes, m.Sha256,
+                m.MediaTimestampAt, m.MediaDurationMs, m.AttemptCount,
+                m.NextAttemptAt, m.FetchedAt, m.ExpiresAt,
+            })
             .ToListAsync(cancellationToken);
         var media = mediaRows
             .OrderBy(m => m.EventAt).ThenBy(m => m.Kind)
@@ -515,7 +525,7 @@ public sealed class EfDashboardQueries : IDashboardQueries
                 m.Kind.ToString().ToLowerInvariant(),
                 m.Status.ToString().ToLowerInvariant(),
                 m.UnavailableReason,
-                m.Device?.Name ?? deviceNames.GetValueOrDefault(m.DeviceId, "Unknown device"),
+                m.DeviceName ?? deviceNames.GetValueOrDefault(m.DeviceId, "Unknown device"),
                 m.EventAt, m.ContentType, m.FileName, m.SizeBytes, m.Sha256,
                 m.MediaTimestampAt, m.MediaDurationMs, m.AttemptCount,
                 m.Status == IncidentMediaStatus.Pending ? m.NextAttemptAt : null,

@@ -127,10 +127,10 @@ public sealed class VaultController : ControllerBase
         var stamp = detail.StartedAt.UtcDateTime.ToString("yyyyMMdd-HHmm");
         if (string.Equals(format, "zip", StringComparison.OrdinalIgnoreCase))
         {
-            var media = await _media.GetForIncidentAsync(
+            var media = await _media.GetMetadataForIncidentAsync(
                 _current.HouseholdId, groupId, cancellationToken);
-            return File(BuildReportZip(detail, media),
-                "application/zip", $"watchdog-incident-{stamp}.zip");
+            var zip = await BuildReportZipAsync(detail, media, cancellationToken);
+            return File(zip, "application/zip", $"watchdog-incident-{stamp}.zip");
         }
         if (string.Equals(format, "csv", StringComparison.OrdinalIgnoreCase))
         {
@@ -146,10 +146,13 @@ public sealed class VaultController : ControllerBase
             "application/json", $"watchdog-incident-{stamp}.json");
     }
 
-    private static byte[] BuildReportZip(
-        IncidentDetailView detail, IReadOnlyList<IncidentMedia> media)
+    private async Task<MemoryStream> BuildReportZipAsync(
+        IncidentDetailView detail, IReadOnlyList<IncidentMediaMetadata> media,
+        CancellationToken cancellationToken)
     {
-        using var output = new MemoryStream();
+        // Fetch and write one media item at a time: peak memory is the zip
+        // buffer plus a single clip, never every clip in the incident.
+        var output = new MemoryStream();
         using (var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
         {
             AddText(zip, "summary.txt", SummaryText(detail, media));
@@ -160,17 +163,23 @@ public sealed class VaultController : ControllerBase
                 WriteIndented = true,
             }));
             AddText(zip, "timeline.csv", ToCsv(detail));
-            foreach (var item in media.Where(m =>
-                         m.Status == IncidentMediaStatus.Ready && m.Data is not null))
+            foreach (var item in media.Where(m => m.Status == IncidentMediaStatus.Ready))
             {
+                var full = await _media.GetByIdAsync(
+                    _current.HouseholdId, item.Id, cancellationToken);
+                if (full?.Data is null)
+                {
+                    continue;
+                }
                 var name = SafeFileName(item.FileName
                     ?? $"{item.Kind.ToString().ToLowerInvariant()}-{item.Id:N}.bin");
                 var entry = zip.CreateEntry($"media/{name}", CompressionLevel.NoCompression);
                 using var stream = entry.Open();
-                stream.Write(item.Data!, 0, item.Data!.Length);
+                await stream.WriteAsync(full.Data, cancellationToken);
             }
         }
-        return output.ToArray();
+        output.Position = 0;
+        return output;
     }
 
     private static void AddText(ZipArchive zip, string name, string text) =>
@@ -184,7 +193,7 @@ public sealed class VaultController : ControllerBase
     }
 
     private static string SummaryText(
-        IncidentDetailView detail, IReadOnlyList<IncidentMedia> media)
+        IncidentDetailView detail, IReadOnlyList<IncidentMediaMetadata> media)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Watchdog incident report {detail.StartedAt.UtcDateTime:yyyy-MM-dd HH:mm:ss} UTC");
@@ -215,7 +224,7 @@ public sealed class VaultController : ControllerBase
 
     /// <summary>Minimal dependency-free one-page PDF summary.</summary>
     private static byte[] SummaryPdf(
-        IncidentDetailView detail, IReadOnlyList<IncidentMedia> media)
+        IncidentDetailView detail, IReadOnlyList<IncidentMediaMetadata> media)
     {
         var lines = SummaryText(detail, media)
             .Replace("\r", string.Empty)

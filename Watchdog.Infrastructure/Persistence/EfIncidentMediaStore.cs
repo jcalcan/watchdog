@@ -77,9 +77,16 @@ public sealed class EfIncidentMediaStore : IIncidentMediaStore
             return 0;
         }
 
-        var existing = await _db.IncidentMedia
+        // Metadata only: ready rows in this incident carry clip bytes that
+        // must never be materialized just to check what already exists.
+        var existing = await _db.IncidentMedia.AsNoTracking()
             .Where(m => m.HouseholdId == householdId && m.GroupId == groupId)
+            .Select(m => new { m.Id, m.DeviceId, m.Kind, m.Status })
             .ToListAsync(cancellationToken);
+        var known = existing
+            .Select(m => (m.DeviceId, m.Kind, m.Id, m.Status))
+            .ToList();
+        var resetIds = new List<Guid>();
         var changed = 0;
         foreach (var alert in alerts
                      .Where(a => IncidentMediaPolicy.IsCameraEvent(a.EventType, a.SubType))
@@ -87,31 +94,42 @@ public sealed class EfIncidentMediaStore : IIncidentMediaStore
         {
             foreach (var kind in new[] { MediaKind.Snapshot, MediaKind.Clip })
             {
-                var row = existing.FirstOrDefault(m => m.DeviceId == alert.DeviceId && m.Kind == kind);
-                if (row is null)
+                var row = known.FirstOrDefault(m => m.DeviceId == alert.DeviceId && m.Kind == kind);
+                if (row == default)
                 {
-                    row = NewRow(
+                    var created = NewRow(
                         householdId, groupId, alert.Id, alert.DeviceId, kind,
                         alert.EventType, alert.SubType,
                         alert.EventTimeUtc ?? alert.CreatedAt, now, backfill: true);
-                    _db.IncidentMedia.Add(row);
-                    existing.Add(row);
+                    _db.IncidentMedia.Add(created);
+                    known.Add((alert.DeviceId, kind, created.Id, IncidentMediaStatus.Pending));
                     changed++;
                 }
-                else if (row.Status == IncidentMediaStatus.Unavailable)
+                else if (row.Status == IncidentMediaStatus.Unavailable
+                         && !resetIds.Contains(row.Id))
                 {
                     // Explicit user retry/backfill gets a fresh bounded window.
-                    row.Status = IncidentMediaStatus.Pending;
-                    row.UnavailableReason = null;
-                    row.AttemptCount = 0;
-                    row.NextAttemptAt = now;
-                    row.DeadlineAt = now.AddMinutes(2);
-                    row.UpdatedAt = now;
+                    resetIds.Add(row.Id);
                     changed++;
                 }
             }
         }
-        if (changed > 0)
+        if (resetIds.Count > 0)
+        {
+            var deadline = now.AddMinutes(2);
+            await _db.IncidentMedia
+                .Where(m => resetIds.Contains(m.Id))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(m => m.Status, IncidentMediaStatus.Pending)
+                    .SetProperty(m => m.UnavailableReason, (string?)null)
+                    .SetProperty(m => m.AttemptCount, 0)
+                    .SetProperty(m => m.NextAttemptAt, now)
+                    .SetProperty(m => m.DeadlineAt, deadline)
+                    .SetProperty(m => m.UpdatedAt, now),
+                    cancellationToken);
+            DetachTracked(resetIds);
+        }
+        if (changed > resetIds.Count)
         {
             await _db.SaveChangesAsync(cancellationToken);
         }
@@ -121,51 +139,153 @@ public sealed class EfIncidentMediaStore : IIncidentMediaStore
     public async Task<IReadOnlyList<IncidentMedia>> GetDueAsync(
         DateTimeOffset now, int batchSize, CancellationToken cancellationToken = default)
     {
-        var pending = await _db.IncidentMedia
+        // Bounded server-side batch of IDs first; only that batch is loaded
+        // as tracked entities for the fetcher to mutate. Pending rows carry
+        // no bytes, but an unbounded pending backlog must not load either.
+        var take = Math.Clamp(batchSize, 1, 50);
+        List<Guid> ids;
+        if (_db.Database.IsNpgsql())
+        {
+            ids = await _db.IncidentMedia.AsNoTracking()
+                .Where(m => m.Status == IncidentMediaStatus.Pending && m.NextAttemptAt <= now)
+                .OrderBy(m => m.NextAttemptAt)
+                .Take(take)
+                .Select(m => m.Id)
+                .ToListAsync(cancellationToken);
+        }
+        else
+        {
+            // SQLite (tests) cannot translate DateTimeOffset comparisons;
+            // project ID + timestamp metadata only, never bytes.
+            var pending = await _db.IncidentMedia.AsNoTracking()
+                .Where(m => m.Status == IncidentMediaStatus.Pending)
+                .Select(m => new { m.Id, m.NextAttemptAt })
+                .ToListAsync(cancellationToken);
+            ids = pending.Where(m => m.NextAttemptAt <= now)
+                .OrderBy(m => m.NextAttemptAt).Take(take).Select(m => m.Id).ToList();
+        }
+        if (ids.Count == 0)
+        {
+            return Array.Empty<IncidentMedia>();
+        }
+        var rows = await _db.IncidentMedia
             .Include(m => m.Device)
-            .Where(m => m.Status == IncidentMediaStatus.Pending)
+            .Where(m => ids.Contains(m.Id))
             .ToListAsync(cancellationToken);
-        return pending
-            .Where(m => m.NextAttemptAt <= now)
-            .OrderBy(m => m.NextAttemptAt)
-            .Take(Math.Clamp(batchSize, 1, 50))
-            .ToList();
+        return rows.OrderBy(m => m.NextAttemptAt).ToList();
     }
 
-    public Task<IncidentMedia?> GetByIdAsync(
+    public async Task<IncidentMedia?> GetByIdAsync(
         Guid householdId, Guid mediaId, CancellationToken cancellationToken = default) =>
-        _db.IncidentMedia.AsNoTracking().Include(m => m.Device)
-            .FirstOrDefaultAsync(
-                m => m.HouseholdId == householdId && m.Id == mediaId, cancellationToken);
+        // Single item only: this is the one path that intentionally loads
+        // stored bytes (player/download/export of that one clip/snapshot).
+        await _db.IncidentMedia.AsNoTracking()
+            .Where(m => m.HouseholdId == householdId && m.Id == mediaId)
+            .Select(m => new IncidentMedia
+            {
+                Id = m.Id, HouseholdId = m.HouseholdId, GroupId = m.GroupId,
+                AlertId = m.AlertId, DeviceId = m.DeviceId, Kind = m.Kind,
+                Status = m.Status, UnavailableReason = m.UnavailableReason,
+                EventType = m.EventType, SubType = m.SubType, EventAt = m.EventAt,
+                RequestedStartAt = m.RequestedStartAt,
+                RequestedDurationMs = m.RequestedDurationMs,
+                ContentType = m.ContentType, FileName = m.FileName,
+                SizeBytes = m.SizeBytes, Sha256 = m.Sha256, Data = m.Data,
+                MediaTimestampAt = m.MediaTimestampAt,
+                MediaDurationMs = m.MediaDurationMs, MediaOrigin = m.MediaOrigin,
+                AttemptCount = m.AttemptCount, NextAttemptAt = m.NextAttemptAt,
+                DeadlineAt = m.DeadlineAt, CreatedAt = m.CreatedAt,
+                UpdatedAt = m.UpdatedAt, FetchedAt = m.FetchedAt,
+                ExpiresAt = m.ExpiresAt,
+            })
+            .FirstOrDefaultAsync(cancellationToken);
 
-    public async Task<IReadOnlyList<IncidentMedia>> GetForIncidentAsync(
-        Guid householdId, Guid groupId, CancellationToken cancellationToken = default)
-    {
-        var rows = await _db.IncidentMedia.AsNoTracking().Include(m => m.Device)
+    public async Task<IReadOnlyList<IncidentMediaMetadata>> GetMetadataForIncidentAsync(
+        Guid householdId, Guid groupId, CancellationToken cancellationToken = default) =>
+        (await _db.IncidentMedia.AsNoTracking()
             .Where(m => m.HouseholdId == householdId && m.GroupId == groupId)
-            .ToListAsync(cancellationToken);
-        return rows.OrderBy(m => m.EventAt).ThenBy(m => m.Kind).ToList();
-    }
+            .Select(m => new IncidentMediaMetadata(
+                m.Id, m.Kind, m.Status, m.UnavailableReason, m.EventAt,
+                m.ContentType, m.FileName, m.SizeBytes, m.Sha256))
+            .ToListAsync(cancellationToken))
+            .OrderBy(m => m.EventAt).ThenBy(m => m.Kind).ToList();
 
     public async Task<int> ExpireRetainedBytesAsync(
         DateTimeOffset now, CancellationToken cancellationToken = default)
     {
-        var ready = await _db.IncidentMedia
-            .Where(m => m.Status == IncidentMediaStatus.Ready && m.Data != null)
-            .ToListAsync(cancellationToken);
-        var expired = ready.Where(m => m.ExpiresAt is { } at && at <= now).ToList();
-        foreach (var row in expired)
+        // NEVER materialize Data here. The previous implementation loaded
+        // every ready clip into memory on every fetcher run and OOM-killed
+        // the 512 MB staging service once Vault passed ~100 reports.
+        // Select expired IDs only, in bounded batches, and clear bytes with
+        // a server-side update.
+        const int batchSize = 100;
+        var total = 0;
+        // SQLite (tests) cannot translate DateTimeOffset comparisons, so
+        // collect expired IDs from an ID+expiry metadata projection there.
+        // PostgreSQL filters and batches fully server-side below.
+        List<Guid>? fallbackIds = null;
+        if (!_db.Database.IsNpgsql())
         {
-            row.Data = null;
-            row.Status = IncidentMediaStatus.Unavailable;
-            row.UnavailableReason = "retention_expired";
-            row.UpdatedAt = now;
+            var ready = await _db.IncidentMedia.AsNoTracking()
+                .Where(m => m.Status == IncidentMediaStatus.Ready
+                            && m.Data != null && m.ExpiresAt != null)
+                .Select(m => new { m.Id, m.ExpiresAt })
+                .ToListAsync(cancellationToken);
+            fallbackIds = ready.Where(m => m.ExpiresAt <= now)
+                .OrderBy(m => m.ExpiresAt).Select(m => m.Id).ToList();
         }
-        if (expired.Count > 0)
+        while (true)
         {
-            await _db.SaveChangesAsync(cancellationToken);
+            List<Guid> ids;
+            if (fallbackIds is not null)
+            {
+                ids = fallbackIds.Take(batchSize).ToList();
+                fallbackIds = fallbackIds.Skip(batchSize).ToList();
+            }
+            else
+            {
+                ids = await _db.IncidentMedia.AsNoTracking()
+                    .Where(m => m.Status == IncidentMediaStatus.Ready
+                                && m.Data != null
+                                && m.ExpiresAt != null
+                                && m.ExpiresAt <= now)
+                    .OrderBy(m => m.ExpiresAt)
+                    .Take(batchSize)
+                    .Select(m => m.Id)
+                    .ToListAsync(cancellationToken);
+            }
+            if (ids.Count == 0)
+            {
+                return total;
+            }
+            total += await _db.IncidentMedia
+                .Where(m => ids.Contains(m.Id))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(m => m.Data, (byte[]?)null)
+                    .SetProperty(m => m.Status, IncidentMediaStatus.Unavailable)
+                    .SetProperty(m => m.UnavailableReason, "retention_expired")
+                    .SetProperty(m => m.UpdatedAt, now),
+                    cancellationToken);
+            DetachTracked(ids);
+            if (ids.Count < batchSize)
+            {
+                return total;
+            }
         }
-        return expired.Count;
+    }
+
+    /// <summary>
+    /// ExecuteUpdate bypasses the change tracker; drop any tracked copies of
+    /// updated rows so later reads in this scope cannot serve stale state.
+    /// </summary>
+    private void DetachTracked(IReadOnlyCollection<Guid> ids)
+    {
+        foreach (var entry in _db.ChangeTracker.Entries<IncidentMedia>()
+                     .Where(e => ids.Contains(e.Entity.Id))
+                     .ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
     }
 
     public Task SaveChangesAsync(CancellationToken cancellationToken = default) =>

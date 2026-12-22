@@ -30,7 +30,12 @@ public interface IIncidentMediaStore
     Task<IncidentMedia?> GetByIdAsync(
         Guid householdId, Guid mediaId, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<IncidentMedia>> GetForIncidentAsync(
+    /// <summary>
+    /// Metadata for one incident WITHOUT stored bytes. Export uses this list
+    /// then fetches each ready item one at a time via GetByIdAsync, so a
+    /// report never holds every clip in memory at once.
+    /// </summary>
+    Task<IReadOnlyList<IncidentMediaMetadata>> GetMetadataForIncidentAsync(
         Guid householdId, Guid groupId, CancellationToken cancellationToken = default);
 
     /// <summary>Expires stored bytes past retention; metadata/status history remains.</summary>
@@ -39,3 +44,15 @@ public interface IIncidentMediaStore
 
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }
+
+/// <summary>Incident media row without the stored bytea/blob payload.</summary>
+public sealed record IncidentMediaMetadata(
+    Guid Id,
+    MediaKind Kind,
+    IncidentMediaStatus Status,
+    string? UnavailableReason,
+    DateTimeOffset EventAt,
+    string? ContentType,
+    string? FileName,
+    long? SizeBytes,
+    string? Sha256);
