@@ -282,9 +282,14 @@ app.UseHttpsRedirection();
 app.UseRateLimiter();
 
 // Serve the built React client (wwwroot) and fall back to index.html for SPA
-// routes, so the API and client ship as one Render web service.
+// routes, so the API and client ship as one Render web service. The cache
+// policy keeps the app shell (index.html, sw.js, manifest) revalidating on
+// every load so an installed PWA picks up deploys immediately, while hashed
+// /assets output is immutable. Without it, iOS heuristically caches
+// index.html and keeps loading the previous JS bundle after a deploy.
+var staticFileOptions = Watchdog.Api.StaticFiles.StaticFileCachePolicy.CreateOptions();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(staticFileOptions);
 
 // Resolve the session cookie into CurrentSession before controllers run.
 // Only active when persistence (and thus identity) is wired.
@@ -296,8 +301,12 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
 app.MapControllers();
 
 // SPA fallback: any non-API, non-health route serves the React index.html so
-// client-side routing works. API/health paths are handled above.
-app.MapFallbackToFile("index.html");
+// client-side routing works. API/health paths are handled above. Same cache
+// policy as UseStaticFiles, so fallback routes serving the shell also get
+// Cache-Control: no-cache.
+// "{*path:nonfile}" is the default fallback pattern, spelled out because
+// the StaticFileOptions overload requires an explicit pattern.
+app.MapFallbackToFile("{*path:nonfile}", "index.html", staticFileOptions);
 
 app.Run();
 
