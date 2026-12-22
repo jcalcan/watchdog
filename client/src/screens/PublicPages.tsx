@@ -147,9 +147,10 @@ export function PrivacyPage() {
       <h2>Your choices</h2>
       <ul>
         <li>Download any incident report package from the Incident Vault while signed in.</li>
+        <li>Download all of your household data as one ZIP file from Settings, under Your data. The export includes account details, devices, alerts, incident timelines, health history, notification settings, and Vault snapshots and clips. It never includes Ring tokens, sign-in secrets, or push keys.</li>
         <li>Unlink Ring at any time in Settings, or remove the integration in Ring, which also deletes our stored tokens.</li>
         <li>Turn off push, email, per-device alerts, or use snooze and quiet hours in Settings.</li>
-        <li>To request export or deletion of your Watchdog account data, email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>. A self-service account deletion button does not exist yet, so deletion is handled by support request until it ships.</li>
+        <li>Delete your account yourself in Settings, under Your data. Deletion requires typing DELETE and entering a code emailed to the account address, and it permanently removes your account, household, devices, alerts, health history, notification settings, phone alert subscriptions, stored Ring tokens, and Vault reports and media. A minimal non-identifying record that a deletion happened, with rough counts and no email or identifiers, is kept. Also remove the Watchdog integration in Ring so Ring stops sharing device data. If you cannot sign in, email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> from the account address for help.</li>
       </ul>
       <h2>Security</h2>
       <p>
@@ -210,9 +211,11 @@ export function TermsPage() {
       </p>
       <h2>Ending use</h2>
       <p>
-        You can unlink Ring and stop using Watchdog at any time. We may
-        suspend accounts that abuse the service or violate these terms.
-        Data handling after unlinking is described in the{' '}
+        You can unlink Ring, export your data, delete your account in
+        Settings, and stop using Watchdog at any time. Account deletion is
+        permanent and cannot be undone. We may suspend accounts that abuse
+        the service or violate these terms. Data handling after unlinking
+        and deletion is described in the{' '}
         <a href="/privacy">Privacy Policy</a>.
       </p>
       <h2>Contact</h2>
@@ -245,10 +248,14 @@ export function SupportPage() {
         </ul>
         <h2>Data requests</h2>
         <p>
-          For account data export or deletion, email{' '}
-          <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> from the
-          address on the account. Incident reports can be downloaded any
-          time from the Incident Vault.
+          Export or delete your data yourself in Settings, under Your data:
+          download the full account ZIP, or delete the account with the
+          typed DELETE confirmation and the code emailed to you. Deletion is
+          permanent, so download your data first if you want to keep it, and
+          also remove the Watchdog integration in Ring. Incident reports can
+          be downloaded any time from the Incident Vault. If you cannot sign
+          in, email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>{' '}
+          from the address on the account.
         </p>
       </article>
     </PublicShell>

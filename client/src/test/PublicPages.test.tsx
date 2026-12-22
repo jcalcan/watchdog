@@ -18,11 +18,13 @@ describe('public pages', () => {
     expect(screen.queryByText(/testimonial/i)).not.toBeInTheDocument()
   })
 
-  it('privacy states token encryption, 90 day media retention, deletion gap', () => {
+  it('privacy states token encryption, 90 day media retention, self-service export and deletion', () => {
     render(<PrivacyPage />)
     expect(screen.getByText(/AES-256-GCM/)).toBeInTheDocument()
     expect(screen.getByText(/deleted after 90 days/)).toBeInTheDocument()
-    expect(screen.getByText(/self-service account deletion button does not exist yet/)).toBeInTheDocument()
+    expect(screen.getByText(/Download all of your household data/)).toBeInTheDocument()
+    expect(screen.getByText(/Delete your account yourself in Settings/)).toBeInTheDocument()
+    expect(screen.queryByText(/does not exist yet/)).not.toBeInTheDocument()
     expect(screen.getByText(/Effective date:/)).toBeInTheDocument()
   })
 

@@ -3,6 +3,7 @@ import DeviceList from './components/DeviceList'
 import DeviceHealthChart from './components/DeviceHealthChart'
 import AlertsFeed from './components/AlertsFeed'
 import NotificationSettings from './components/NotificationSettings'
+import AccountDangerZone from './components/AccountDangerZone'
 import HealthAttention from './components/HealthAttention'
 import SnoozeBar from './components/SnoozeBar'
 import IncidentVault from './components/IncidentVault'
@@ -141,6 +142,18 @@ function App() {
     setAuth({ status: 'signed-out', message: null })
   }
 
+  function handleAccountDeleted() {
+    setSelectedDevice(null)
+    setLinkState(null)
+    setDevices(null)
+    setFocusIncident(null)
+    changeTab('home')
+    setAuth({
+      status: 'signed-out',
+      message: 'Your Watchdog account and household data were deleted.',
+    })
+  }
+
   // Public pages: landing at root for signed-out visitors, legal/support for
   // everyone (Ring listing URLs). Signed-in root stays the dashboard.
   const path = window.location.pathname
@@ -272,6 +285,10 @@ function App() {
               Sign out
             </button>
           </section>
+          <AccountDangerZone
+            onSessionExpired={handleSessionExpired}
+            onDeleted={handleAccountDeleted}
+          />
         </>
       ) : null}
     </AppShell>

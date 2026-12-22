@@ -745,3 +745,32 @@
 .wd-legal li { margin-bottom: var(--wd-space-2); }
 .wd-footer-links { display: flex; gap: var(--wd-space-4); justify-content: center; flex-wrap: wrap; margin-top: var(--wd-space-2); }
 .wd-footer-links a { color: var(--wd-text-muted); }
+
+/* --- Account data / danger zone ------------------------------------------- */
+.wd-danger-zone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wd-space-3);
+  align-items: flex-start;
+}
+.wd-danger-zone .wd-form {
+  align-self: stretch;
+}
+.wd-danger-copy {
+  color: var(--wd-text-muted);
+  font-size: var(--wd-fs-sm);
+  margin: 0;
+}
+.wd-danger-divider {
+  align-self: stretch;
+  border-top: 1px solid var(--wd-border);
+}
+.wd-danger-title {
+  color: var(--wd-danger);
+  margin: 0;
+}
+.wd-danger-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wd-space-2);
+}

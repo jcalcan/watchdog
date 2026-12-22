@@ -796,3 +796,75 @@ export function incidentSummaryText(detail: IncidentDetail): string {
   lines.push("Watchdog is an independent project and is not endorsed by Ring.");
   return lines.join("\n");
 }
+
+// --- Account data export + deletion ----------------------------------------
+
+/**
+ * POST /api/account/export — downloads the full account export ZIP.
+ * POST so the CSRF header applies; the blob is saved via a temporary anchor.
+ */
+export async function downloadAccountExport(): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/account/export", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (!response.ok) throw new Error(`Account export failed: ${response.status}`);
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "watchdog-account-export.zip";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** POST /api/account/delete/request-code — emails the deletion code. */
+export async function requestAccountDeletionCode(): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/account/delete/request-code", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (response.status === 429) {
+    throw new Error("Too many codes requested. Wait a few minutes and try again.");
+  }
+  if (!response.ok) {
+    throw new Error(`Deletion code request failed: ${response.status}`);
+  }
+}
+
+/** Thrown when the deletion confirmation or emailed code is rejected. */
+export class InvalidDeletionConfirmationError extends Error {
+  constructor(
+    message = "Type DELETE exactly and enter the code from your email.",
+  ) {
+    super(message);
+    this.name = "InvalidDeletionConfirmationError";
+  }
+}
+
+/**
+ * POST /api/account/delete — irreversible. Requires the typed word DELETE
+ * plus the emailed 6-digit code. On success the server has deleted the
+ * account and cleared the session cookies.
+ */
+export async function deleteAccount(
+  confirmation: string,
+  code: string,
+): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/account/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify({ confirmation, code }),
+  });
+  if (response.status === 400) {
+    throw new InvalidDeletionConfirmationError();
+  }
+  if (!response.ok) {
+    throw new Error(`Account deletion failed: ${response.status}`);
+  }
+}

@@ -194,6 +194,16 @@ button {
   cursor: not-allowed;
 }
 
+.wd-btn-danger {
+  background: var(--wd-danger-bg);
+  color: var(--wd-danger);
+  border-color: var(--wd-danger);
+}
+.wd-btn-danger:hover:not(:disabled) {
+  background: var(--wd-danger);
+  color: #fff;
+}
+
 /* --- Pills ----------------------------------------------------------------- */
 .wd-pill {
   display: inline-flex;
