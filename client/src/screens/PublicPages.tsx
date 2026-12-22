@@ -1,0 +1,256 @@
+import Footer from '../components/Footer'
+
+export const FOUNDING_LIST_URL = 'https://watchdog-for-ring.kit.com/founding-list'
+export const SUPPORT_EMAIL = 'support@watchdogforring.com'
+// Placeholder until Juan sets the launch date and has the text reviewed.
+export const LEGAL_EFFECTIVE_DATE = '[Effective date to be set at launch]'
+
+function PublicShell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="wd-public">
+      <header className="wd-public-head">
+        <a className="wd-public-brand" href="/">
+          <img src="/icon-192.png" alt="" width={36} height={36} />
+          <span>Watchdog</span>
+        </a>
+        <nav aria-label="Public">
+          <a href="/support">Support</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
+          <a className="wd-public-signin" href="/signin">Sign in</a>
+        </nav>
+      </header>
+      <main className="wd-public-main">{children}</main>
+      <Footer />
+    </div>
+  )
+}
+
+const FEATURES = [
+  {
+    title: 'Verified Alerts',
+    body: 'Motion and sensor events from your devices are grouped into one incident, so one event at your door sends one clear alert, not a barrage.',
+  },
+  {
+    title: 'Snooze controls',
+    body: 'Silence all alerts or one device for 30 minutes, an hour, or longer. Events still record, and alerts resume on their own.',
+  },
+  {
+    title: 'Health Guardian',
+    body: 'Watchdog watches battery, signal, and online status, and tells you when a device needs attention before it quietly stops protecting you.',
+  },
+  {
+    title: 'Incident Vault',
+    body: 'Each incident becomes a report with a timeline, snapshot, and clip when a camera captured one. Download the report package when you need to share what happened.',
+  },
+]
+
+export function LandingPage() {
+  return (
+    <PublicShell>
+      <section className="wd-hero">
+        <p className="wd-hero-kicker">For Ring camera, doorbell, and contact sensor owners</p>
+        <h1>One clear alert. Proof when you need it.</h1>
+        <p className="wd-hero-sub">
+          Watchdog groups activity across your Ring devices into a single
+          incident alert, watches device health, and keeps an incident report
+          with photo and clip. Built for owners who muted their alerts
+          because there were too many of them.
+        </p>
+        <div className="wd-hero-cta">
+          <a className="wd-btn wd-btn-primary" href={FOUNDING_LIST_URL}>
+            Join the founding list
+          </a>
+          <a className="wd-btn" href="/signin">Sign in</a>
+        </div>
+        <p className="wd-hero-note">
+          Founding offer: $39.99 per year for founding list members. Watchdog
+          is in development for the Ring Appstore and is not available to the
+          public yet.
+        </p>
+      </section>
+
+      <section className="wd-feature-grid" aria-label="Features">
+        {FEATURES.map((f) => (
+          <article key={f.title} className="wd-card wd-feature">
+            <h2>{f.title}</h2>
+            <p>{f.body}</p>
+          </article>
+        ))}
+      </section>
+
+      <section className="wd-card wd-public-note">
+        <h2>Honest limits</h2>
+        <ul>
+          <li>A contact sensor has no camera, so sensor-only incidents are timeline reports with no photo or clip.</li>
+          <li>Phone alerts on iPhone require adding Watchdog to the Home Screen first. That is an Apple rule for web apps.</li>
+          <li>Watchdog is an independent project and is not endorsed by Ring. Ring is a trademark of its owner.</li>
+        </ul>
+      </section>
+    </PublicShell>
+  )
+}
+
+function LegalPage({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <PublicShell>
+      <article className="wd-card wd-legal">
+        <h1>{title}</h1>
+        <p className="wd-legal-date">Effective date: {LEGAL_EFFECTIVE_DATE}</p>
+        {children}
+      </article>
+    </PublicShell>
+  )
+}
+
+export function PrivacyPage() {
+  return (
+    <LegalPage title="Privacy Policy">
+      <p>
+        Watchdog is an independent project and is not endorsed by Ring. This
+        policy describes what Watchdog collects when you link a Ring account
+        and use the service, based on how the software actually works today.
+      </p>
+      <h2>What we collect</h2>
+      <ul>
+        <li>Your email address, used for passwordless sign-in codes and links, incident summary emails, and account notices. There is no password.</li>
+        <li>Ring account link data: the Ring account identifier and the devices you choose to share, including device names and status.</li>
+        <li>Ring access and refresh tokens, stored encrypted at rest with AES-256-GCM. Tokens are never sent to your browser.</li>
+        <li>Device events Ring sends us, such as motion, doorbell press, contact sensor open and close, and online or offline changes, with timestamps.</li>
+        <li>Device health samples we poll, such as battery level, signal strength category, and online state.</li>
+        <li>Incident snapshots and clips fetched from Ring for camera and doorbell incidents, stored for the Incident Vault.</li>
+        <li>Web push subscription data from your browser if you enable phone alerts, and your notification preferences, quiet hours, mutes, and snoozes.</li>
+        <li>Basic server logs for security and debugging. Logs do not include Ring tokens, sign-in codes, or full webhook payloads.</li>
+      </ul>
+      <h2>How we use it</h2>
+      <p>
+        Only to run Watchdog: group events into incidents, send the alerts
+        you asked for by push and email, watch device health, and build
+        incident reports. We do not sell personal data, and we do not use
+        your video or snapshots for advertising or facial recognition.
+      </p>
+      <h2>Service providers</h2>
+      <ul>
+        <li>Render hosts the application and its PostgreSQL database.</li>
+        <li>Amazon SES sends sign-in and alert email.</li>
+        <li>Ring provides device data, events, snapshots, and clips through the Ring Partner API for devices you share.</li>
+        <li>Your browser vendor push service delivers web push notifications if you enable them. Push payloads contain alert text only, no Ring identifiers or media.</li>
+        <li>Kit collects founding list signups on its own page under its own policy.</li>
+      </ul>
+      <h2>Retention</h2>
+      <ul>
+        <li>Incident snapshot and clip files are deleted after 90 days by default. The incident timeline record remains.</li>
+        <li>Sign-in codes and links expire in 15 minutes and work once. Only hashes are stored.</li>
+        <li>Sessions are server-side, revocable, and stored only as hashes.</li>
+        <li>Unlinking your Ring account deletes the stored Ring tokens and stops polling and event processing for that link.</li>
+      </ul>
+      <h2>Your choices</h2>
+      <ul>
+        <li>Download any incident report package from the Incident Vault while signed in.</li>
+        <li>Unlink Ring at any time in Settings, or remove the integration in Ring, which also deletes our stored tokens.</li>
+        <li>Turn off push, email, per-device alerts, or use snooze and quiet hours in Settings.</li>
+        <li>To request export or deletion of your Watchdog account data, email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>. A self-service account deletion button does not exist yet, so deletion is handled by support request until it ships.</li>
+      </ul>
+      <h2>Security</h2>
+      <p>
+        Traffic is HTTPS. Ring webhooks are verified by HMAC signature.
+        Ring tokens are encrypted at rest, sign-in and session tokens are
+        stored only as hashes, and media downloads require your signed-in
+        household session. There are no public share links for incident media.
+      </p>
+      <h2>Contact</h2>
+      <p>
+        Questions about this policy: <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
+        If this policy changes, the effective date above changes with it.
+      </p>
+    </LegalPage>
+  )
+}
+
+export function TermsPage() {
+  return (
+    <LegalPage title="Terms of Service">
+      <p>
+        Watchdog is an independent project and is not endorsed by Ring.
+        By using Watchdog you agree to these terms.
+      </p>
+      <h2>The service</h2>
+      <p>
+        Watchdog receives events from Ring devices you choose to share,
+        groups them into incident alerts, monitors device health, and stores
+        incident reports. Watchdog depends on Ring, your devices, your
+        network, and notification services, so alerts can be delayed or
+        missed. Watchdog is not a monitored alarm service and does not
+        contact emergency services.
+      </p>
+      <h2>Your account</h2>
+      <ul>
+        <li>Sign-in is passwordless by email code or link. Keep access to your email account secure, anyone with it can sign in as you.</li>
+        <li>Only link Ring devices you own or are authorized to monitor, and tell people in your household that alerts and incident reports are being recorded.</li>
+        <li>Do not use Watchdog to stalk, harass, or covertly surveil another person.</li>
+      </ul>
+      <h2>Plans and payment</h2>
+      <p>
+        Pricing, trial, billing, cancellation, and refund terms will be
+        shown before any paid plan starts. The founding offer is $39.99 per
+        year for founding list members. No charge is made for joining the
+        founding list.
+      </p>
+      <h2>Acceptable use</h2>
+      <ul>
+        <li>Do not attempt to access another household data, probe or overload the service, or circumvent security controls.</li>
+        <li>Do not resell or redistribute incident media of other people.</li>
+      </ul>
+      <h2>Availability and liability</h2>
+      <p>
+        The service is provided as is during development and launch.
+        To the extent the law allows, Watchdog is not liable for missed or
+        delayed alerts, device failures, or losses from relying on the
+        service as your only security measure.
+      </p>
+      <h2>Ending use</h2>
+      <p>
+        You can unlink Ring and stop using Watchdog at any time. We may
+        suspend accounts that abuse the service or violate these terms.
+        Data handling after unlinking is described in the{' '}
+        <a href="/privacy">Privacy Policy</a>.
+      </p>
+      <h2>Contact</h2>
+      <p>
+        Questions: <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
+      </p>
+    </LegalPage>
+  )
+}
+
+export function SupportPage() {
+  return (
+    <PublicShell>
+      <article className="wd-card wd-legal">
+        <h1>Support</h1>
+        <p>
+          Email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> and
+          include the email you sign in with and what you expected to happen.
+          Never send your Ring password, sign-in code, or tokens. Watchdog
+          will never ask for them.
+        </p>
+        <h2>Common fixes</h2>
+        <ul>
+          <li><strong>No phone alerts on iPhone:</strong> add Watchdog to the Home Screen first, open it from there, sign in with the emailed code, then enable phone alerts.</li>
+          <li><strong>Empty dashboard:</strong> you may be signed in with a different email than the one you linked Ring with. Sign out and use the same email every time. Accounts are never merged automatically.</li>
+          <li><strong>Too many alerts:</strong> use Silence alerts on Home, per-device mute, or quiet hours in Settings. Events still record in the Vault.</li>
+          <li><strong>Sensor incident has no photo:</strong> contact sensors have no camera. Media attaches when a camera or doorbell is part of the same incident.</li>
+          <li><strong>Ring device missing:</strong> only devices you shared during linking and covered by your Ring plan appear. Use Refresh devices in Settings after changing sharing in Ring.</li>
+          <li><strong>Unlink:</strong> Settings in Watchdog, or remove the integration in Ring. Either way our stored Ring tokens are deleted.</li>
+        </ul>
+        <h2>Data requests</h2>
+        <p>
+          For account data export or deletion, email{' '}
+          <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> from the
+          address on the account. Incident reports can be downloaded any
+          time from the Incident Vault.
+        </p>
+      </article>
+    </PublicShell>
+  )
+}

@@ -160,12 +160,13 @@ describe('App tabbed dashboard', () => {
     )
   })
 
-  it('shows the sign-in screen when not authenticated', async () => {
+  it('shows the public landing page at root when not authenticated', async () => {
     globalThis.fetch = routeFetch({
       '/auth/me': () => new Response(null, { status: 401 }),
     })
 
     render(<App />)
-    expect(await screen.findByRole('button', { name: /send sign-in code/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /one clear alert/i })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /join the founding list/i })).toBeInTheDocument()
   })
 })

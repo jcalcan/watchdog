@@ -13,6 +13,7 @@ import Footer from './components/Footer'
 import SignIn from './screens/SignIn'
 import LinkScreen from './screens/LinkScreen'
 import RingLinkCallback from './screens/RingLinkCallback'
+import { LandingPage, PrivacyPage, SupportPage, TermsPage } from './screens/PublicPages'
 import {
   fetchLinkStatus,
   fetchMe,
@@ -140,6 +141,13 @@ function App() {
     setAuth({ status: 'signed-out', message: null })
   }
 
+  // Public pages: landing at root for signed-out visitors, legal/support for
+  // everyone (Ring listing URLs). Signed-in root stays the dashboard.
+  const path = window.location.pathname
+  if (path === '/privacy') return <PrivacyPage />
+  if (path === '/terms') return <TermsPage />
+  if (path === '/support') return <SupportPage />
+
   if (auth.status === 'checking') {
     return (
       <div className="wd-shell">
@@ -157,6 +165,9 @@ function App() {
   }
 
   if (auth.status === 'signed-out') {
+    // Root is the public landing page; sign-in lives at /signin. A session
+    // expiry message still lands on sign-in so the user can get back in.
+    if (path === '/' && !auth.message) return <LandingPage />
     return <SignIn sessionExpiredMessage={auth.message} />
   }
 
