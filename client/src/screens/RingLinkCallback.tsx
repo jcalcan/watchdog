@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Footer from '../components/Footer'
 import SignIn from './SignIn'
+import { PENDING_CLAIM_KEY } from '../components/OnboardingChecklist'
 import {
   completeRingLink,
   isSessionExpired,
@@ -63,6 +64,7 @@ export default function RingLinkCallback({ signedIn }: { signedIn: boolean }) {
     completeRingLink(nonce, timeMs)
       .then((result: CompleteLinkResult) => {
         if (result === 'linked') {
+          sessionStorage.removeItem(PENDING_CLAIM_KEY)
           // Strip nonce/time from the visible URL so a refresh cannot replay the
           // (now spent) nonce. Keeps the /ring/link path for refresh behavior.
           window.history.replaceState(null, '', '/ring/link')
@@ -83,6 +85,9 @@ export default function RingLinkCallback({ signedIn }: { signedIn: boolean }) {
   // magic-link token; the verified link then redirects back here and completion
   // resumes even if the email is opened in another tab or on another device.
   if (!signedIn && state.kind !== 'missing') {
+    // Remember a claim is pending in this browser so the dashboard can warn
+    // instead of silently showing an empty, wrong-email household.
+    sessionStorage.setItem(PENDING_CLAIM_KEY, '1')
     const pendingReturnPath = `/ring/link${window.location.search}`
     return (
       <SignIn
@@ -109,9 +114,15 @@ export default function RingLinkCallback({ signedIn }: { signedIn: boolean }) {
           )}
           {state.kind === 'loading' && <p className="wd-state wd-state-loading">Finishing the connection…</p>}
           {state.kind === 'linked' && (
-            <p className="wd-state wd-link-connected">
-              Your Ring account is connected. You can return to the dashboard.
-            </p>
+            <>
+              <p className="wd-state wd-link-connected">
+                Your Ring account is connected. Next step: enable phone alerts
+                so incidents reach this phone, one alert per incident.
+              </p>
+              <a className="wd-btn wd-btn-primary" href="/">
+                Continue to phone alerts
+              </a>
+            </>
           )}
           {state.kind === 'expired' && (
             <p className="wd-state wd-state-error">

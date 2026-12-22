@@ -4,6 +4,7 @@ import {
   fetchNotificationPreferences,
   isSessionExpired,
   saveNotificationPreferences,
+  sendTestPush,
   type Device,
   type NotificationPreferences,
 } from '../api/watchdog'
@@ -37,6 +38,8 @@ export function NotificationSettings({ devices, onSessionExpired }: Notification
   const [pushState, setPushState] = useState<PushState | 'loading'>('loading')
   const [pushBusy, setPushBusy] = useState(false)
   const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null)
+  const [testBusy, setTestBusy] = useState(false)
+  const [testMessage, setTestMessage] = useState<string | null>(null)
 
   useEffect(() => {
     currentPushState().then(setPushState).catch(() => setPushState('unconfigured'))
@@ -58,6 +61,27 @@ export function NotificationSettings({ devices, onSessionExpired }: Notification
       setError(err instanceof Error ? err.message : 'Could not change phone alerts.')
     } finally {
       setPushBusy(false)
+    }
+  }
+
+  async function handleTestAlert() {
+    setTestBusy(true)
+    setTestMessage(null)
+    setError(null)
+    try {
+      const result = await sendTestPush()
+      setTestMessage(
+        result.sent > 0
+          ? `Test alert sent to ${result.sent} device${result.sent === 1 ? '' : 's'}.`
+          : result.pending > 0
+            ? 'Test alert queued, delivery not confirmed yet.'
+            : 'Test alert could not be delivered.',
+      )
+    } catch (err: unknown) {
+      if (isSessionExpired(err)) { onSessionExpired(); return }
+      setError(err instanceof Error ? err.message : 'Could not send the test alert.')
+    } finally {
+      setTestBusy(false)
     }
   }
 
@@ -195,6 +219,16 @@ export function NotificationSettings({ devices, onSessionExpired }: Notification
                 >
                   {pushBusy ? 'Working…' : pushState === 'subscribed' ? 'Turn off on this device' : 'Enable phone alerts'}
                 </button>
+                {pushState === 'subscribed' ? (
+                  <button
+                    type="button"
+                    className="wd-btn"
+                    disabled={testBusy}
+                    onClick={handleTestAlert}
+                  >
+                    {testBusy ? 'Sending…' : 'Send test alert'}
+                  </button>
+                ) : null}
                 {installPrompt ? (
                   <button
                     type="button"
@@ -314,6 +348,9 @@ export function NotificationSettings({ devices, onSessionExpired }: Notification
             </fieldset>
           ) : null}
 
+          {testMessage ? (
+            <p className="wd-state wd-refresh-note" role="status">{testMessage}</p>
+          ) : null}
           {error ? (
             <p className="wd-state wd-state-error" role="alert">
               {error}

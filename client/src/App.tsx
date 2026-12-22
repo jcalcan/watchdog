@@ -6,6 +6,7 @@ import NotificationSettings from './components/NotificationSettings'
 import HealthAttention from './components/HealthAttention'
 import SnoozeBar from './components/SnoozeBar'
 import IncidentVault from './components/IncidentVault'
+import OnboardingChecklist from './components/OnboardingChecklist'
 import AppShell from './components/AppShell'
 import StatCard from './components/StatCard'
 import StatusPill from './components/StatusPill'
@@ -200,6 +201,8 @@ function App() {
           <StatCard label="Ring link" value={linkHealthPill(linkState)} />
         ) : null}
       </section>
+
+      <OnboardingChecklist onSessionExpired={handleSessionExpired} onSignOut={handleSignOut} />
 
       {linkState === null ? (
         <section className="wd-card" aria-label="Ring link">

@@ -72,8 +72,16 @@ export function SignIn({ sessionExpiredMessage, returnPath }: SignInProps) {
       <main className="wd-auth-main">
         <section className="wd-card wd-auth-card" aria-label="Sign in">
           <div className="wd-card-head">
-            <h2>Sign in to Watchdog</h2>
+            <h2>{returnPath?.startsWith('/ring/link') ? 'One step left' : 'Sign in to Watchdog'}</h2>
           </div>
+          {returnPath?.startsWith('/ring/link') ? (
+            <p className="wd-state-sub">
+              Ring is ready to connect. Enter the email you want for Watchdog
+              alerts, then use the code we send. You will land back here and
+              linking finishes automatically. Use the same email every time,
+              accounts are never merged automatically.
+            </p>
+          ) : null}
 
           {sessionExpiredMessage ? (
             <p className="wd-state wd-state-error" role="status">

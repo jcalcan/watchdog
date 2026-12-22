@@ -525,3 +525,11 @@
   .wd-vault-entry-detail { grid-column: 1; }
   .wd-snooze-scope { min-width: 100%; }
 }
+
+/* --- Onboarding checklist -------------------------------------------------- */
+.wd-onboarding-steps { list-style: none; margin: 0 0 var(--wd-space-3); padding: 0; display: grid; gap: var(--wd-space-2); }
+.wd-onboarding-steps li { display: flex; align-items: flex-start; gap: var(--wd-space-3); min-height: 44px; }
+.wd-onboarding-mark { flex: 0 0 auto; width: 28px; height: 28px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--wd-border); font-weight: 700; }
+.wd-onboarding-steps li.is-done .wd-onboarding-mark { background: var(--wd-ok-bg, #e6f4ea); color: var(--wd-ok, #137333); }
+.wd-onboarding-steps li.is-next .wd-onboarding-mark { border-color: var(--wd-accent, currentColor); }
+.wd-onboarding-guard { display: grid; gap: var(--wd-space-2); justify-items: start; margin-bottom: var(--wd-space-3); }

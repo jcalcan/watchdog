@@ -16,6 +16,10 @@ export function isIos(): boolean {
   return /iphone|ipad|ipod/i.test(navigator.userAgent)
 }
 
+export function isAndroid(): boolean {
+  return /android/i.test(navigator.userAgent)
+}
+
 export function isStandalone(): boolean {
   return window.matchMedia('(display-mode: standalone)').matches
     || (navigator as { standalone?: boolean }).standalone === true

@@ -447,6 +447,54 @@ export async function deletePushSubscription(endpoint: string): Promise<void> {
   if (!response.ok) throw new Error(`Could not remove push subscription: ${response.status}`);
 }
 
+/** Derived onboarding checklist state (real rows only, safe fields). */
+export interface OnboardingStatus {
+  linkState: LinkState;
+  deviceCount: number;
+  pushSubscriptionCount: number;
+  testPushSentAt: string | null;
+  ringLinked: boolean;
+  devicesDiscovered: boolean;
+  phoneAlertsEnabled: boolean;
+  testAlertSent: boolean;
+  complete: boolean;
+}
+
+export function fetchOnboardingStatus(signal?: AbortSignal): Promise<OnboardingStatus> {
+  return getJson<OnboardingStatus>("/api/onboarding/status", signal);
+}
+
+/** Honest per-device outcome counts for one onboarding test push. */
+export interface TestPushResult {
+  configured: boolean;
+  rateLimited: boolean;
+  subscriptions: number;
+  sent: number;
+  failed: number;
+  pruned: number;
+  pending: number;
+}
+
+/** POST /api/push/test — send a test alert to this household's devices. */
+export async function sendTestPush(): Promise<TestPushResult> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/push/test", {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (response.status === 429) {
+    throw new Error("A test alert was just sent. Wait a minute before sending another.");
+  }
+  if (response.status === 409) {
+    throw new Error("Enable phone alerts on a device first.");
+  }
+  if (response.status === 503) {
+    throw new Error("Phone alerts are not configured on the server yet.");
+  }
+  if (!response.ok) throw new Error(`Test alert failed: ${response.status}`);
+  return (await response.json()) as TestPushResult;
+}
+
 export function fetchHealthAttention(signal?: AbortSignal): Promise<HealthAttention[]> {
   return getJson<HealthAttention[]>("/api/notifications/health-summary", signal);
 }
