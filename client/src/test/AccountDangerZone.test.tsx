@@ -5,11 +5,13 @@ import AccountDangerZone from '../components/AccountDangerZone'
 const downloadAccountExport = vi.fn()
 const requestAccountDeletionCode = vi.fn()
 const deleteAccount = vi.fn()
+const purgeAllVaultMedia = vi.fn()
 
 vi.mock('../api/watchdog', () => ({
   downloadAccountExport: (...args: unknown[]) => downloadAccountExport(...args),
   requestAccountDeletionCode: (...args: unknown[]) => requestAccountDeletionCode(...args),
   deleteAccount: (...args: unknown[]) => deleteAccount(...args),
+  purgeAllVaultMedia: (...args: unknown[]) => purgeAllVaultMedia(...args),
   isSessionExpired: () => false,
   InvalidDeletionConfirmationError: class extends Error {},
 }))
@@ -20,6 +22,7 @@ describe('AccountDangerZone', () => {
     downloadAccountExport.mockResolvedValue(undefined)
     requestAccountDeletionCode.mockResolvedValue(undefined)
     deleteAccount.mockResolvedValue(undefined)
+    purgeAllVaultMedia.mockResolvedValue({ purgedCount: 12, message: 'done' })
   })
 
   it('exports data on click', async () => {
@@ -68,5 +71,20 @@ describe('AccountDangerZone', () => {
     fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
     expect(screen.getByRole('button', { name: /delete my account…/i })).toBeInTheDocument()
     expect(deleteAccount).not.toHaveBeenCalled()
+  })
+
+  it('requires typed DELETE MEDIA before purging Vault media', async () => {
+    render(<AccountDangerZone onSessionExpired={vi.fn()} onDeleted={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /delete all vault media…/i }))
+    const purgeButton = screen.getByRole('button', { name: /^delete all vault media$/i })
+    expect(purgeButton).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/type DELETE MEDIA to confirm/i), {
+      target: { value: 'DELETE MEDIA' },
+    })
+    expect(purgeButton).toBeEnabled()
+    fireEvent.click(purgeButton)
+    await waitFor(() => expect(purgeAllVaultMedia).toHaveBeenCalledWith('DELETE MEDIA'))
+    expect(await screen.findByText(/deleted 12 vault/i)).toBeInTheDocument()
+    expect(screen.getByText(/timelines were kept/i)).toBeInTheDocument()
   })
 })

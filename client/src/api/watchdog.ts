@@ -868,3 +868,23 @@ export async function deleteAccount(
     throw new Error(`Account deletion failed: ${response.status}`);
   }
 }
+
+/**
+ * POST /api/vault/media/purge — owner-only purge of all Vault snapshots
+ * and clips. Requires the typed confirmation "DELETE MEDIA"; account,
+ * devices, alerts, and timelines are preserved server-side.
+ */
+export async function purgeAllVaultMedia(
+  confirmation: string,
+): Promise<{ purgedCount: number; message: string }> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/vault/media/purge", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify({ confirmation }),
+  });
+  if (!response.ok) {
+    throw new Error(`Deleting Vault media failed: ${response.status}`);
+  }
+  return (await response.json()) as { purgedCount: number; message: string };
+}

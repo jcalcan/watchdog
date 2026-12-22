@@ -4,6 +4,7 @@ import {
   downloadAccountExport,
   InvalidDeletionConfirmationError,
   isSessionExpired,
+  purgeAllVaultMedia,
   requestAccountDeletionCode,
 } from '../api/watchdog'
 
@@ -13,7 +14,7 @@ interface Props {
   onDeleted: () => void
 }
 
-type Stage = 'idle' | 'confirming'
+type Stage = 'idle' | 'confirming' | 'purging-media'
 
 /**
  * Settings "Your data" card: full account export download plus the danger
@@ -29,6 +30,8 @@ export default function AccountDangerZone({ onSessionExpired, onDeleted }: Props
   const [codeSent, setCodeSent] = useState(false)
   const [confirmation, setConfirmation] = useState('')
   const [code, setCode] = useState('')
+  const [mediaConfirmation, setMediaConfirmation] = useState('')
+  const [purgingMedia, setPurgingMedia] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -85,6 +88,26 @@ export default function AccountDangerZone({ onSessionExpired, onDeleted }: Props
     }
   }
 
+
+  async function handlePurgeMedia() {
+    setError(null)
+    setNotice(null)
+    setPurgingMedia(true)
+    try {
+      const result = await purgeAllVaultMedia(mediaConfirmation)
+      setStage('idle')
+      setMediaConfirmation('')
+      setNotice(
+        `Deleted ${result.purgedCount} Vault snapshot(s) and clip(s). ` +
+          'Your account, devices, alerts, and incident timelines were kept.',
+      )
+    } catch (err) {
+      handleError(err, 'Deleting Vault media failed. Try again.')
+    } finally {
+      setPurgingMedia(false)
+    }
+  }
+
   const canDelete = confirmation === 'DELETE' && code.length === 6 && !deleting
 
   return (
@@ -106,6 +129,71 @@ export default function AccountDangerZone({ onSessionExpired, onDeleted }: Props
       >
         {exporting ? 'Preparing export…' : 'Download my data'}
       </button>
+
+      <div className="wd-danger-divider" role="separator" />
+
+      <h3 className="wd-danger-title">Delete all Vault media</h3>
+      {stage === 'purging-media' ? (
+        <div className="wd-form">
+          <p className="wd-danger-copy">
+            <strong>This is permanent.</strong> Every Vault snapshot and clip
+            for your household will be deleted. Your account, devices,
+            alerts, and incident timelines stay. New incidents will record
+            fresh media.
+          </p>
+          <label className="wd-field">
+            <span>Type DELETE MEDIA to confirm</span>
+            <input
+              type="text"
+              value={mediaConfirmation}
+              onChange={(e) => setMediaConfirmation(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="characters"
+              placeholder="DELETE MEDIA"
+            />
+          </label>
+          <div className="wd-danger-actions">
+            <button
+              type="button"
+              className="wd-btn wd-btn-danger"
+              onClick={handlePurgeMedia}
+              disabled={mediaConfirmation !== 'DELETE MEDIA' || purgingMedia}
+            >
+              {purgingMedia ? 'Deleting media…' : 'Delete all Vault media'}
+            </button>
+            <button
+              type="button"
+              className="wd-btn wd-btn-ghost"
+              onClick={() => {
+                setStage('idle')
+                setMediaConfirmation('')
+                setError(null)
+              }}
+              disabled={purgingMedia}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <p className="wd-danger-copy">
+            Delete every stored Vault snapshot and clip and start fresh.
+            Your account, devices, alerts, and incident timelines are kept.
+          </p>
+          <button
+            type="button"
+            className="wd-btn wd-btn-danger"
+            onClick={() => {
+              setStage('purging-media')
+              setError(null)
+              setNotice(null)
+            }}
+          >
+            Delete all Vault media…
+          </button>
+        </>
+      )}
 
       <div className="wd-danger-divider" role="separator" />
 
