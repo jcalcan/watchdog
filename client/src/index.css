@@ -7,10 +7,12 @@
  */
 :root {
   /* Brand + neutrals */
-  --wd-brand: #4f46e5; /* indigo — calm, trustworthy */
-  --wd-brand-600: #4338ca;
-  --wd-brand-050: #eef2ff;
-  --wd-ink-900: #0b1020; /* dark bar / strongest text */
+  --wd-brand: #073763; /* deep navy, mockup primary */
+  --wd-brand-600: #052a4d;
+  --wd-accent: #0e9594; /* teal accent */
+  --wd-accent-bg: #d7f0ee;
+  --wd-brand-050: #e3edf7;
+  --wd-ink-900: #0a2e52; /* dark bar / strongest text */
   --wd-ink-800: #141a2e;
   --wd-ink-700: #1e2740;
 
@@ -19,7 +21,7 @@
   --wd-text-faint: #9ca3af;
   --wd-text-invert: #e5e7eb; /* text on the dark bar */
 
-  --wd-bg: #f6f7fb; /* app background */
+  --wd-bg: #f2f7f8; /* app background */
   --wd-surface: #ffffff; /* cards */
   --wd-surface-2: #f9fafb; /* subtle inset */
   --wd-border: #e5e7eb;
@@ -47,9 +49,9 @@
   --wd-space-7: 48px;
 
   /* Radius */
-  --wd-radius-sm: 6px;
-  --wd-radius: 10px;
-  --wd-radius-lg: 14px;
+  --wd-radius-sm: 10px;
+  --wd-radius: 16px;
+  --wd-radius-lg: 22px;
   --wd-radius-pill: 999px;
 
   /* Shadow (soft, premium) */
@@ -73,7 +75,7 @@
   /* Layout */
   --wd-content-max: 1120px;
 
-  color-scheme: light;
+  color-scheme: light dark;
 }
 
 *,
@@ -254,4 +256,40 @@ input[type="text"] {
   * {
     transition: none !important;
   }
+}
+
+/* --- Dark theme: token swap, follows the device setting ------------------- */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --wd-brand: #7fb3e0;
+    --wd-brand-600: #a8cdec;
+    --wd-brand-050: #16324f;
+    --wd-accent: #2dd4bf;
+    --wd-accent-bg: #0d3532;
+    --wd-ink-900: #e8f1f8;
+    --wd-ink-800: #d7e6f2;
+    --wd-ink-700: #c2d8ea;
+    --wd-text: #e2e8f0;
+    --wd-text-muted: #9fb3c8;
+    --wd-text-faint: #7d93ab;
+    --wd-bg: #0b1622;
+    --wd-surface: #122334;
+    --wd-surface-2: #0f1e2e;
+    --wd-border: #1e3a52;
+    --wd-border-strong: #2c4f6e;
+    --wd-ok: #4ade80;
+    --wd-ok-bg: #123524;
+    --wd-warn: #fbbf24;
+    --wd-warn-bg: #3a2c08;
+    --wd-danger: #f87171;
+    --wd-danger-bg: #3d1512;
+    --wd-info: #7fb3e0;
+    --wd-info-bg: #16324f;
+    --wd-neutral: #c2d8ea;
+    --wd-neutral-bg: #1e3a52;
+    --wd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --wd-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    --wd-shadow-lg: 0 10px 25px -5px rgba(0, 0, 0, 0.55);
+  }
+  .wd-btn-primary { color: #0b1622; }
 }
