@@ -9,6 +9,7 @@ import {
   type Snooze,
 } from '../api/watchdog'
 import StatusPill from './StatusPill'
+import Icon from './Icons'
 
 const PRESETS = [
   { label: '30m', minutes: 30 },
@@ -28,6 +29,8 @@ export function remainingLabel(endsAt: string, now: number): string {
 interface SnoozeBarProps {
   devices: Device[]
   onSessionExpired: () => void
+  /** 'home' = compact silence-all control for the Home tab; 'full' = per-device card. */
+  variant?: 'home' | 'full'
 }
 
 /**
@@ -35,8 +38,9 @@ interface SnoozeBarProps {
  * (bounded 1 minute to 24 hours), with visible active state, countdown, and
  * resume-now. Alerts still record while snoozed; only delivery pauses.
  */
-export function SnoozeBar({ devices, onSessionExpired }: SnoozeBarProps) {
+export function SnoozeBar({ devices, onSessionExpired, variant = 'full' }: SnoozeBarProps) {
   const [snoozes, setSnoozes] = useState<Snooze[]>([])
+  const [selectedMinutes, setSelectedMinutes] = useState(30)
   const [custom, setCustom] = useState('')
   const [deviceCustom, setDeviceCustom] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
@@ -95,6 +99,60 @@ export function SnoozeBar({ devices, onSessionExpired }: SnoozeBarProps) {
 
   const all = snoozes.find((s) => s.deviceId === null) ?? null
   const activeDevices = devices.filter((d) => !isRemoved(d))
+
+  if (variant === 'home') {
+    return (
+      <section className="wd-silence" aria-label="Silence alerts">
+        <button
+          type="button"
+          className="wd-silence-main"
+          disabled={busy}
+          aria-pressed={all != null}
+          onClick={() =>
+            all ? act(() => cancelSnooze(null)) : act(() => startSnooze(null, selectedMinutes))
+          }
+        >
+          <span className="wd-silence-icon">
+            <Icon name="moon" size={22} />
+          </span>
+          {all ? 'Resume alerts' : 'Silence alerts'}
+        </button>
+        <div className="wd-silence-presets" role="group" aria-label="Silence duration">
+          {PRESETS.map((p) => (
+            <button
+              key={p.minutes}
+              type="button"
+              className={
+                selectedMinutes === p.minutes
+                  ? 'wd-silence-chip is-selected'
+                  : 'wd-silence-chip'
+              }
+              aria-pressed={selectedMinutes === p.minutes}
+              disabled={busy}
+              onClick={() => {
+                setSelectedMinutes(p.minutes)
+                // While silenced, tapping a preset changes the window.
+                if (all) act(() => startSnooze(null, p.minutes))
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        {all ? (
+          <p className="wd-state-sub wd-silence-status" role="status">
+            All devices silenced until {new Date(all.endsAt).toLocaleTimeString()} (
+            {remainingLabel(all.endsAt, now)}). Events still record.
+          </p>
+        ) : null}
+        {error ? (
+          <p className="wd-state wd-state-error" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </section>
+    )
+  }
 
   return (
     <section className="wd-card wd-snooze" aria-label="Snooze alerts">

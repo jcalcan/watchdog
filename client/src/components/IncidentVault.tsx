@@ -25,6 +25,8 @@ const EVENT_TYPES = [
 interface IncidentVaultProps {
   devices: Device[]
   onSessionExpired: () => void
+  /** Incident to open on arrival (e.g. Home "View report"). */
+  initialGroupId?: string | null
 }
 
 function deliveryPill(row: IncidentSummary) {
@@ -42,7 +44,7 @@ function deliveryPill(row: IncidentSummary) {
  * authenticated snapshot/clip media, copyable summary, and JSON/CSV/ZIP
  * report download. Sensor-only incidents stay timeline-only.
  */
-export function IncidentVault({ devices, onSessionExpired }: IncidentVaultProps) {
+export function IncidentVault({ devices, onSessionExpired, initialGroupId }: IncidentVaultProps) {
   const [rows, setRows] = useState<IncidentSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -113,6 +115,28 @@ export function IncidentVault({ devices, onSessionExpired }: IncidentVaultProps)
       setDetailLoading(null)
     }
   }
+
+  // Arriving from Home "View report": open that incident's detail once.
+  useEffect(() => {
+    if (!initialGroupId) return
+    let cancelled = false
+    setDetailLoading(initialGroupId)
+    fetchIncidentDetail(initialGroupId)
+      .then((d) => {
+        if (!cancelled) setDetail(d)
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return
+        if (isSessionExpired(err)) onSessionExpired()
+        else setError(err instanceof Error ? err.message : 'Failed to load incident.')
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [initialGroupId, onSessionExpired])
 
   async function requestMedia() {
     if (!detail) return
