@@ -170,6 +170,13 @@ public static class InfrastructureServiceCollectionExtensions
         return services;
     }
 
+    /// <summary>Registers account data export + self-service deletion.</summary>
+    public static IServiceCollection AddAccountData(this IServiceCollection services)
+    {
+        services.AddScoped<IAccountDataService, EfAccountDataService>();
+        return services;
+    }
+
     /// <summary>
     /// Registers notification preferences + the per-incident email dispatcher: the
     /// store (scoped), the Core dispatcher (scoped, uses the scoped store/email),

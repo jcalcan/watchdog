@@ -13,6 +13,7 @@ public sealed class CapturingEmailSender : IEmailSender
     private readonly object _gate = new();
     private readonly List<(string Email, string Url, string Code)> _sent = new();
     private readonly List<(string Email, string Subject, string Body)> _incidents = new();
+    private readonly List<(string Email, string Code)> _deletionCodes = new();
 
     public IReadOnlyList<(string Email, string Url, string Code)> Sent
     {
@@ -52,6 +53,24 @@ public sealed class CapturingEmailSender : IEmailSender
             _incidents.Add((toEmail, subject, bodyText));
         }
         return Task.CompletedTask;
+    }
+
+    public Task SendAccountDeletionCodeAsync(
+        string toEmail, string code, CancellationToken cancellationToken = default)
+    {
+        lock (_gate) { _deletionCodes.Add((toEmail, code)); }
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Returns the most recent account-deletion code sent to an address, or null.</summary>
+    public string? LastDeletionCodeFor(string email)
+    {
+        var normalized = IdentityService.Normalize(email);
+        lock (_gate)
+        {
+            return _deletionCodes.Where(s => s.Email == normalized)
+                .Select(s => s.Code).LastOrDefault();
+        }
     }
 
     /// <summary>Returns the 6-digit code from the most recent email to an address, or null.</summary>

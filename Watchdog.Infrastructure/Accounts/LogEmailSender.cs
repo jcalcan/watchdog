@@ -32,4 +32,12 @@ public sealed class LogEmailSender : IEmailSender
         _logger.LogInformation("[DEV incident email] to={Email} subject={Subject}", toEmail, subject);
         return Task.CompletedTask;
     }
+
+    public Task SendAccountDeletionCodeAsync(
+        string toEmail, string code, CancellationToken cancellationToken = default)
+    {
+        // Local only, same posture as the dev magic link above.
+        _logger.LogInformation("[DEV deletion code] to={Email} code={Code}", toEmail, code);
+        return Task.CompletedTask;
+    }
 }

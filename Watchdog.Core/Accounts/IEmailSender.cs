@@ -27,6 +27,14 @@ public interface IEmailSender
     /// </summary>
     Task SendIncidentNotificationAsync(
         string toEmail, string subject, string bodyText, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends the 6-digit account-deletion confirmation code. The email must
+    /// make clear that entering the code permanently deletes the Watchdog
+    /// account and household data, and that ignoring it changes nothing.
+    /// </summary>
+    Task SendAccountDeletionCodeAsync(
+        string toEmail, string code, CancellationToken cancellationToken = default);
 }
 
 /// <summary>

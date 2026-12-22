@@ -99,8 +99,29 @@ public sealed class SesEmailSender : IEmailSender
         }
     }
 
-    public async Task SendIncidentNotificationAsync(
-        string toEmail, string subject, string bodyText, CancellationToken cancellationToken = default)
+    public Task SendIncidentNotificationAsync(
+        string toEmail, string subject, string bodyText, CancellationToken cancellationToken = default) =>
+        SendTextAsync(toEmail, subject, bodyText, "incident", cancellationToken);
+
+    public Task SendAccountDeletionCodeAsync(
+        string toEmail, string code, CancellationToken cancellationToken = default) =>
+        SendTextAsync(
+            toEmail,
+            "Your Watchdog account deletion code",
+            "Your Watchdog account deletion code is:\n\n" + code +
+            "\n\nEntering this code in Watchdog permanently deletes your " +
+            "Watchdog account and household data, including devices, alerts, " +
+            "health history, and Incident Vault reports and media. This " +
+            "cannot be undone.\n\nThe code expires in 15 minutes. If you " +
+            "didn't request account deletion, ignore this email and nothing " +
+            "will be deleted.\n\nWatchdog is an independent project and is " +
+            "not endorsed by Ring.",
+            "account-deletion",
+            cancellationToken);
+
+    private async Task SendTextAsync(
+        string toEmail, string subject, string bodyText, string kind,
+        CancellationToken cancellationToken)
     {
         var from = string.IsNullOrWhiteSpace(_options.FromName)
             ? _options.FromAddress!
@@ -123,12 +144,13 @@ public sealed class SesEmailSender : IEmailSender
         try
         {
             var response = await _ses.SendEmailAsync(request, cancellationToken);
-            _logger.LogInformation("Sent incident email (SES message id {MessageId}).", response.MessageId);
+            _logger.LogInformation(
+                "Sent {Kind} email (SES message id {MessageId}).", kind, response.MessageId);
         }
         catch (AmazonSimpleEmailServiceV2Exception ex)
         {
             _logger.LogError(ex, "SES SendEmail failed (status {Status}).", ex.StatusCode);
-            throw new EmailSendException("Failed to send the incident email via SES.", ex);
+            throw new EmailSendException($"Failed to send the {kind} email via SES.", ex);
         }
     }
 }

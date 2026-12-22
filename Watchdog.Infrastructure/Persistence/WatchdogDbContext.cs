@@ -40,6 +40,8 @@ public class WatchdogDbContext : DbContext
     public DbSet<PushDelivery> PushDeliveries => Set<PushDelivery>();
     public DbSet<NotificationSnooze> NotificationSnoozes => Set<NotificationSnooze>();
     public DbSet<IncidentMedia> IncidentMedia => Set<IncidentMedia>();
+    public DbSet<AccountDeletionCode> AccountDeletionCodes => Set<AccountDeletionCode>();
+    public DbSet<AccountDeletionAudit> AccountDeletionAudits => Set<AccountDeletionAudit>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -73,5 +75,7 @@ public class WatchdogDbContext : DbContext
         modelBuilder.ApplyConfiguration(new PushDeliveryConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new NotificationSnoozeConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new IncidentMediaConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new AccountDeletionCodeConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new AccountDeletionAuditConfiguration(isNpgsql));
     }
 }

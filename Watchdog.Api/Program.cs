@@ -201,6 +201,9 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     // Dashboard read model consumed by the React client.
     builder.Services.AddDashboardQueries();
 
+    // Account data export + self-service deletion (Settings danger zone).
+    builder.Services.AddAccountData();
+
     // Verified Alerts notifications: one summary email per incident group after a
     // 60s collection window. The background dispatcher can be disabled in tests
     // (Notifications:RunDispatcher=false) and driven deterministically.
