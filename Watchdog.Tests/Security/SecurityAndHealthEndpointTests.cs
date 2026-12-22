@@ -42,6 +42,23 @@ public class SecurityAndHealthEndpointTests
     }
 
     [Fact]
+    public async Task Responses_carry_production_security_headers()
+    {
+        using var factory = new IdentityTestFactory();
+        var client = factory.CreateClient();
+        var resp = await client.GetAsync("/health/live");
+        Assert.Equal("nosniff", resp.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.Equal("DENY", resp.Headers.GetValues("X-Frame-Options").Single());
+        Assert.Equal("strict-origin-when-cross-origin",
+            resp.Headers.GetValues("Referrer-Policy").Single());
+        var csp = resp.Headers.GetValues("Content-Security-Policy").Single();
+        Assert.Contains("default-src 'self'", csp);
+        Assert.Contains("frame-ancestors 'none'", csp);
+        Assert.Contains("object-src 'none'", csp);
+        Assert.True(resp.Headers.Contains("Permissions-Policy"));
+    }
+
+    [Fact]
     public async Task Data_endpoint_requires_session()
     {
         using var factory = new IdentityTestFactory();

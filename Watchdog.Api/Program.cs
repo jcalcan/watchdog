@@ -269,6 +269,7 @@ if (!string.IsNullOrWhiteSpace(databaseUrl)
 
 // Configure the HTTP request pipeline.
 app.UseForwardedHeaders();
+Watchdog.Api.SecurityHeaders.UseWatchdogSecurityHeaders(app, app.Environment.IsDevelopment());
 
 if (app.Environment.IsDevelopment())
 {
