@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Watchdog.Core.Abstractions;
 using Watchdog.Core.Accounts;
 using Watchdog.Core.Domain;
+using Watchdog.Core.Vault;
 
 namespace Watchdog.Infrastructure.Persistence;
 
@@ -27,15 +28,18 @@ public sealed class EfAccountDataService : IAccountDataService
     private readonly IEmailSender _email;
     private readonly IClock _clock;
     private readonly ILogger<EfAccountDataService> _logger;
+    private readonly IVaultMediaObjectStore _objects;
 
     public EfAccountDataService(
         WatchdogDbContext db, IEmailSender email, IClock clock,
-        ILogger<EfAccountDataService> logger)
+        ILogger<EfAccountDataService> logger,
+        IVaultMediaObjectStore? objects = null)
     {
         _db = db;
         _email = email;
         _clock = clock;
         _logger = logger;
+        _objects = objects ?? new DisabledVaultMediaObjectStore();
     }
 
     // --- Export -----------------------------------------------------------
@@ -265,7 +269,7 @@ public sealed class EfAccountDataService : IAccountDataService
                 m.Id, m.GroupId, m.DeviceId, m.Kind, m.Status,
                 m.UnavailableReason, m.EventType, m.SubType, m.EventAt,
                 m.ContentType, m.FileName, m.SizeBytes, m.Sha256,
-                m.FetchedAt, m.ExpiresAt, HasData = m.Data != null,
+                m.FetchedAt, m.ExpiresAt, HasData = m.Data != null || m.ObjectKey != null,
             })
             .ToListAsync(cancellationToken);
         var media = mediaRows.OrderBy(m => m.EventAt).Select(m =>
@@ -302,12 +306,68 @@ public sealed class EfAccountDataService : IAccountDataService
     public async Task<byte[]?> GetMediaBytesAsync(
         Guid householdId, Guid mediaId, CancellationToken cancellationToken = default)
     {
-        var row = await _db.IncidentMedia.AsNoTracking()
+        await using var opened = await OpenMediaStreamAsync(
+            householdId, mediaId, cancellationToken);
+        if (opened is null)
+        {
+            return null;
+        }
+        using var buffer = new MemoryStream();
+        await opened.Stream.CopyToAsync(buffer, cancellationToken);
+        return buffer.ToArray();
+    }
+
+    public async Task<VaultMediaReadResult?> OpenMediaStreamAsync(
+        Guid householdId, Guid mediaId, CancellationToken cancellationToken = default)
+    {
+        var meta = await _db.IncidentMedia.AsNoTracking()
             .Where(m => m.HouseholdId == householdId && m.Id == mediaId
-                && m.Status == IncidentMediaStatus.Ready)
+                        && m.Status == IncidentMediaStatus.Ready)
+            .Select(m => new
+            {
+                m.GroupId, m.ContentType, m.FileName, m.SizeBytes,
+                m.StorageBackend, m.ObjectKey, HasData = m.Data != null,
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (meta is null)
+        {
+            return null;
+        }
+        if (meta.StorageBackend == "s3" && !string.IsNullOrWhiteSpace(meta.ObjectKey))
+        {
+            if (!_objects.IsConfigured)
+            {
+                return null;
+            }
+            var opened = await _objects.OpenReadAsync(meta.ObjectKey, null, cancellationToken);
+            return new VaultMediaReadResult
+            {
+                MediaId = mediaId, GroupId = meta.GroupId,
+                ContentType = meta.ContentType ?? opened.ContentType,
+                FileName = meta.FileName,
+                TotalLength = opened.TotalLength ?? meta.SizeBytes,
+                Length = opened.Length, Stream = opened.Stream,
+            };
+        }
+        if (!meta.HasData)
+        {
+            return null;
+        }
+        var row = await _db.IncidentMedia.AsNoTracking()
+            .Where(m => m.HouseholdId == householdId && m.Id == mediaId)
             .Select(m => new { m.Data })
             .FirstOrDefaultAsync(cancellationToken);
-        return row?.Data;
+        if (row?.Data is null)
+        {
+            return null;
+        }
+        return new VaultMediaReadResult
+        {
+            MediaId = mediaId, GroupId = meta.GroupId,
+            ContentType = meta.ContentType, FileName = meta.FileName,
+            TotalLength = row.Data.LongLength, Length = row.Data.LongLength,
+            Stream = new MemoryStream(row.Data, writable: false),
+        };
     }
 
     // --- Deletion ---------------------------------------------------------
@@ -397,6 +457,48 @@ public sealed class EfAccountDataService : IAccountDataService
             }
             _logger.LogWarning("Account deletion code verification failed.");
             return AccountDeletionOutcome.InvalidCode;
+        }
+
+        // Delete Vault objects first, one batch of keys at a time. If any
+        // delete fails the account is NOT deleted and the code stays valid
+        // for a retry; already-deleted objects simply read as unavailable
+        // until the retry completes. Never orphan objects silently.
+        if (_objects.IsConfigured)
+        {
+            while (true)
+            {
+                var keys = await _db.IncidentMedia.AsNoTracking()
+                    .Where(m => m.HouseholdId == householdId && m.ObjectKey != null)
+                    .OrderBy(m => m.Id)
+                    .Take(100)
+                    .Select(m => new { m.Id, m.ObjectKey })
+                    .ToListAsync(cancellationToken);
+                if (keys.Count == 0)
+                {
+                    break;
+                }
+                foreach (var row in keys)
+                {
+                    try
+                    {
+                        await _objects.DeleteAsync(row.ObjectKey!, cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogWarning(
+                            "Account deletion blocked: Vault object delete failed (category={Category}).",
+                            ex.GetType().Name);
+                        return AccountDeletionOutcome.StorageFailed;
+                    }
+                }
+                var ids = keys.Select(k => k.Id).ToList();
+                await _db.IncidentMedia
+                    .Where(m => ids.Contains(m.Id))
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(m => m.ObjectKey, (string?)null)
+                        .SetProperty(m => m.StorageBackend, "database"),
+                        cancellationToken);
+            }
         }
 
         await using var transaction =

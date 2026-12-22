@@ -77,19 +77,47 @@ public sealed class VaultController : ControllerBase
         Guid groupId, Guid mediaId, [FromQuery] bool download,
         CancellationToken cancellationToken)
     {
-        var media = await _media.GetByIdAsync(_current.HouseholdId, mediaId, cancellationToken);
-        if (media is null || media.GroupId != groupId
-            || media.Status != IncidentMediaStatus.Ready || media.Data is null)
+        var range = ParseRange(Request.Headers.Range.ToString());
+        VaultMediaReadResult? opened;
+        try
         {
+            opened = await _media.OpenReadAsync(
+                _current.HouseholdId, mediaId, range, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Object storage unreachable/missing object: honest 502, no URL
+            // or provider detail leaked to the client.
+            return Problem(
+                title: "Media storage unavailable",
+                detail: "This Vault media could not be read from storage. Try again.",
+                statusCode: StatusCodes.Status502BadGateway);
+        }
+        if (opened is null || opened.GroupId != groupId)
+        {
+            if (opened is not null)
+            {
+                await opened.DisposeAsync();
+            }
             return NotFound();
         }
         Response.Headers.CacheControl = "private, no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
+        Response.Headers.AcceptRanges = "bytes";
+        if (opened.Range is not null && opened.TotalLength is { } total)
+        {
+            Response.StatusCode = StatusCodes.Status206PartialContent;
+            Response.Headers.ContentRange =
+                $"bytes {opened.Range.Start}-{opened.Range.Start + (opened.Length ?? 0) - 1}/{total}";
+        }
+        if (opened.Length is { } length)
+        {
+            Response.ContentLength = length;
+        }
         return File(
-            media.Data,
-            media.ContentType ?? "application/octet-stream",
-            download ? media.FileName : null,
-            enableRangeProcessing: true);
+            opened.Stream,
+            opened.ContentType ?? "application/octet-stream",
+            download ? opened.FileName : null);
     }
 
     /// <summary>
@@ -165,9 +193,9 @@ public sealed class VaultController : ControllerBase
             AddText(zip, "timeline.csv", ToCsv(detail));
             foreach (var item in media.Where(m => m.Status == IncidentMediaStatus.Ready))
             {
-                var full = await _media.GetByIdAsync(
-                    _current.HouseholdId, item.Id, cancellationToken);
-                if (full?.Data is null)
+                await using var opened = await _media.OpenReadAsync(
+                    _current.HouseholdId, item.Id, null, cancellationToken);
+                if (opened is null)
                 {
                     continue;
                 }
@@ -175,11 +203,37 @@ public sealed class VaultController : ControllerBase
                     ?? $"{item.Kind.ToString().ToLowerInvariant()}-{item.Id:N}.bin");
                 var entry = zip.CreateEntry($"media/{name}", CompressionLevel.NoCompression);
                 using var stream = entry.Open();
-                await stream.WriteAsync(full.Data, cancellationToken);
+                await opened.Stream.CopyToAsync(stream, cancellationToken);
             }
         }
         output.Position = 0;
         return output;
+    }
+
+    /// <summary>Parses a single HTTP byte range; multi-range/invalid = full body.</summary>
+    private static VaultMediaRange? ParseRange(string? header)
+    {
+        if (string.IsNullOrWhiteSpace(header)
+            || !header.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase)
+            || header.Contains(','))
+        {
+            return null;
+        }
+        var parts = header[6..].Split('-', 2);
+        if (parts.Length != 2 || !long.TryParse(parts[0], out var start) || start < 0)
+        {
+            return null;
+        }
+        long? end = null;
+        if (!string.IsNullOrWhiteSpace(parts[1]))
+        {
+            if (!long.TryParse(parts[1], out var parsedEnd) || parsedEnd < start)
+            {
+                return null;
+            }
+            end = parsedEnd;
+        }
+        return new VaultMediaRange(start, end);
     }
 
     private static void AddText(ZipArchive zip, string name, string text) =>

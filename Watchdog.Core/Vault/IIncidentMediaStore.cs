@@ -42,6 +42,28 @@ public interface IIncidentMediaStore
     Task<int> ExpireRetainedBytesAsync(
         DateTimeOffset now, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Opens one ready item for the owning household, streaming from object
+    /// storage when configured there or from bytea otherwise. Supports a
+    /// single byte range for video seeking. Null outside the household or
+    /// when the item is not ready/has no stored bytes.
+    /// </summary>
+    Task<VaultMediaReadResult?> OpenReadAsync(
+        Guid householdId, Guid mediaId, VaultMediaRange? range = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Idempotent, resumable backfill: copies up to batchSize ready bytea
+    /// rows into object storage (deterministic keys, SHA-256 checked against
+    /// the stored hash when present), then nulls Data. No-op when object
+    /// storage is not configured. Safe to run repeatedly; a crash between
+    /// upload and DB update simply re-uploads the same key next run.
+    /// Returns rows migrated.
+    /// </summary>
+    Task<int> BackfillObjectStorageAsync(
+        int batchSize, DateTimeOffset now,
+        CancellationToken cancellationToken = default);
+
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }
 

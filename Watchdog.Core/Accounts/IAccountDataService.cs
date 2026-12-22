@@ -1,3 +1,5 @@
+using Watchdog.Core.Vault;
+
 namespace Watchdog.Core.Accounts;
 
 /// <summary>
@@ -15,6 +17,13 @@ public interface IAccountDataService
 
     /// <summary>Stored bytes for one ready media item in the household, or null.</summary>
     Task<byte[]?> GetMediaBytesAsync(
+        Guid householdId, Guid mediaId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Opens one ready media item as a stream (bytea or object storage),
+    /// household-scoped, so export copies one item at a time.
+    /// </summary>
+    Task<VaultMediaReadResult?> OpenMediaStreamAsync(
         Guid householdId, Guid mediaId, CancellationToken cancellationToken = default);
 
     /// <summary>
@@ -51,6 +60,8 @@ public enum AccountDeletionOutcome
     NotOwner,
     InvalidConfirmation,
     InvalidCode,
+    /// <summary>Object-storage delete failed; account not deleted, retry.</summary>
+    StorageFailed,
 }
 
 /// <summary>Safe account/household metadata for export.</summary>

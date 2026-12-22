@@ -179,8 +179,10 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
     builder.Services.AddWebhookProcessing(runOutbox);
 
     // Incident Vault media: snapshot/clip capture in the background, stored
-    // in PostgreSQL bytea for staging with size caps + retention. Config names
-    // are documented in .env.example; no new secret is required.
+    // in PostgreSQL bytea by default, or private S3-compatible object
+    // storage (AWS S3 / Cloudflare R2) when VAULT_STORAGE_PROVIDER=s3.
+    // Config names are documented in .env.example and
+    // docs/production/vault-object-storage.md.
     bool ConfigBool(string key, bool fallback) =>
         bool.TryParse(Config(key), out var value) ? value : fallback;
     long ConfigLong(string key, long fallback) =>
@@ -196,7 +198,17 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
         MaxSnapshotBytes = ConfigLong("VAULT_MAX_SNAPSHOT_BYTES", 5 * 1024 * 1024),
         MaxClipBytes = ConfigLong("VAULT_MAX_CLIP_BYTES", 50 * 1024 * 1024),
         RetentionDays = ConfigInt("VAULT_MEDIA_RETENTION_DAYS", 90),
-    }, runMediaFetcher);
+    }, runMediaFetcher, new Watchdog.Core.Vault.VaultObjectStorageOptions
+    {
+        Provider = Config("VAULT_STORAGE_PROVIDER"),
+        Bucket = Config("VAULT_S3_BUCKET"),
+        Endpoint = Config("VAULT_S3_ENDPOINT"),
+        Region = Config("VAULT_S3_REGION"),
+        AccessKeyId = Config("VAULT_S3_ACCESS_KEY_ID"),
+        SecretAccessKey = Config("VAULT_S3_SECRET_ACCESS_KEY"),
+        Prefix = Config("VAULT_S3_PREFIX"),
+        ForcePathStyle = ConfigBool("VAULT_S3_FORCE_PATH_STYLE", false),
+    });
 
     // Dashboard read model consumed by the React client.
     builder.Services.AddDashboardQueries();

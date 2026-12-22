@@ -29,6 +29,8 @@ public sealed class IncidentMediaFetchService
     private readonly IRingApiClient _ring;
     private readonly IClock _clock;
     private readonly IncidentMediaOptions _options;
+    private readonly IVaultMediaObjectStore _objects;
+    private readonly VaultObjectStorageOptions _storage;
     private readonly ILogger<IncidentMediaFetchService> _logger;
 
     public IncidentMediaFetchService(
@@ -38,7 +40,9 @@ public sealed class IncidentMediaFetchService
         IRingApiClient ring,
         IClock clock,
         IncidentMediaOptions options,
-        ILogger<IncidentMediaFetchService> logger)
+        ILogger<IncidentMediaFetchService> logger,
+        IVaultMediaObjectStore? objects = null,
+        VaultObjectStorageOptions? storage = null)
     {
         _store = store;
         _links = links;
@@ -46,6 +50,8 @@ public sealed class IncidentMediaFetchService
         _ring = ring;
         _clock = clock;
         _options = options.Normalized();
+        _objects = objects ?? new DisabledVaultMediaObjectStore();
+        _storage = storage ?? new VaultObjectStorageOptions();
         _logger = logger;
     }
 
@@ -56,6 +62,24 @@ public sealed class IncidentMediaFetchService
             return 0;
         }
         await _store.ExpireRetainedBytesAsync(_clock.UtcNow, cancellationToken);
+        // Resumable bytea -> object-storage backfill, small batch per run so
+        // enabling a bucket migrates existing Vault media gradually.
+        try
+        {
+            var migrated = await _store.BackfillObjectStorageAsync(
+                10, _clock.UtcNow, cancellationToken);
+            if (migrated > 0)
+            {
+                _logger.LogInformation(
+                    "Vault media backfilled to object storage (count={Count}).", migrated);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(
+                "Vault media object-storage backfill failed (category={Category}); will retry next run.",
+                ex.GetType().Name);
+        }
         var due = await _store.GetDueAsync(_clock.UtcNow, batchSize, cancellationToken);
         var handled = 0;
         foreach (var media in due)
@@ -177,12 +201,34 @@ public sealed class IncidentMediaFetchService
         IncidentMedia media, RingMediaResult result, CancellationToken cancellationToken)
     {
         var now = _clock.UtcNow;
+        var sha256 = Convert.ToHexString(SHA256.HashData(result.Data)).ToLowerInvariant();
+        if (_objects.IsConfigured)
+        {
+            // Upload first, then mark Ready. Deterministic key: a retry
+            // after a crash overwrites the same object, never duplicates.
+            // Upload failure throws and the row retries until its deadline
+            // with reason fetch_failed; bytes are never silently dropped
+            // into a Ready row with nothing behind it.
+            var key = VaultMediaObjectKey.For(
+                _storage.NormalizedPrefix, media.HouseholdId, media.GroupId,
+                media.Id, media.Kind);
+            await _objects.PutAsync(
+                key, result.Data, result.ContentType, sha256, cancellationToken);
+            media.ObjectKey = key;
+            media.StorageBackend = "s3";
+            media.Data = null;
+        }
+        else
+        {
+            media.ObjectKey = null;
+            media.StorageBackend = "database";
+            media.Data = result.Data;
+        }
         media.Status = IncidentMediaStatus.Ready;
         media.UnavailableReason = null;
-        media.Data = result.Data;
         media.ContentType = result.ContentType;
         media.SizeBytes = result.Data.LongLength;
-        media.Sha256 = Convert.ToHexString(SHA256.HashData(result.Data)).ToLowerInvariant();
+        media.Sha256 = sha256;
         media.MediaTimestampAt = result.MediaTimestampAt;
         media.MediaDurationMs = result.MediaDurationMs;
         media.MediaOrigin = result.MediaOrigin;

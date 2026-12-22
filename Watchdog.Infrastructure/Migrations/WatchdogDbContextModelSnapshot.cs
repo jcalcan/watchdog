@@ -576,6 +576,11 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("next_attempt_at");
 
+                    b.Property<string>("ObjectKey")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("object_key");
+
                     b.Property<int?>("RequestedDurationMs")
                         .HasColumnType("integer")
                         .HasColumnName("requested_duration_ms");
@@ -596,6 +601,14 @@ namespace Watchdog.Infrastructure.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("integer")
                         .HasColumnName("status");
+
+                    b.Property<string>("StorageBackend")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("database")
+                        .HasColumnName("storage_backend");
 
                     b.Property<string>("SubType")
                         .HasMaxLength(64)

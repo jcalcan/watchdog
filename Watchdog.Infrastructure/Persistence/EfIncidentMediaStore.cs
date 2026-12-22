@@ -1,19 +1,31 @@
+using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
 using Watchdog.Core.Domain;
 using Watchdog.Core.Vault;
 
 namespace Watchdog.Infrastructure.Persistence;
 
-/// <summary>EF Core Vault media store. Bytes live in incident_media.data for staging.</summary>
+/// <summary>
+/// EF Core Vault media store. Bytes live in incident_media.data (bytea) by
+/// default, or in private S3-compatible object storage when configured;
+/// metadata/status/hash always stay in PostgreSQL.
+/// </summary>
 public sealed class EfIncidentMediaStore : IIncidentMediaStore
 {
     private readonly WatchdogDbContext _db;
     private readonly IncidentMediaOptions _options;
+    private readonly IVaultMediaObjectStore _objects;
+    private readonly VaultObjectStorageOptions _storage;
 
-    public EfIncidentMediaStore(WatchdogDbContext db, IncidentMediaOptions options)
+    public EfIncidentMediaStore(
+        WatchdogDbContext db, IncidentMediaOptions options,
+        IVaultMediaObjectStore? objects = null,
+        VaultObjectStorageOptions? storage = null)
     {
         _db = db;
         _options = options.Normalized();
+        _objects = objects ?? new DisabledVaultMediaObjectStore();
+        _storage = storage ?? new VaultObjectStorageOptions();
     }
 
     public async Task EnsureForAlertAsync(
@@ -191,6 +203,7 @@ public sealed class EfIncidentMediaStore : IIncidentMediaStore
                 RequestedDurationMs = m.RequestedDurationMs,
                 ContentType = m.ContentType, FileName = m.FileName,
                 SizeBytes = m.SizeBytes, Sha256 = m.Sha256, Data = m.Data,
+                StorageBackend = m.StorageBackend, ObjectKey = m.ObjectKey,
                 MediaTimestampAt = m.MediaTimestampAt,
                 MediaDurationMs = m.MediaDurationMs, MediaOrigin = m.MediaOrigin,
                 AttemptCount = m.AttemptCount, NextAttemptAt = m.NextAttemptAt,
@@ -210,69 +223,234 @@ public sealed class EfIncidentMediaStore : IIncidentMediaStore
             .ToListAsync(cancellationToken))
             .OrderBy(m => m.EventAt).ThenBy(m => m.Kind).ToList();
 
+    public async Task<VaultMediaReadResult?> OpenReadAsync(
+        Guid householdId, Guid mediaId, VaultMediaRange? range = null,
+        CancellationToken cancellationToken = default)
+    {
+        // Metadata first (no bytes): household isolation is decided here,
+        // before any object-storage read is issued.
+        var meta = await _db.IncidentMedia.AsNoTracking()
+            .Where(m => m.HouseholdId == householdId && m.Id == mediaId
+                        && m.Status == IncidentMediaStatus.Ready)
+            .Select(m => new
+            {
+                m.GroupId, m.ContentType, m.FileName, m.SizeBytes,
+                m.StorageBackend, m.ObjectKey, HasData = m.Data != null,
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (meta is null)
+        {
+            return null;
+        }
+        if (meta.StorageBackend == "s3" && !string.IsNullOrWhiteSpace(meta.ObjectKey))
+        {
+            if (!_objects.IsConfigured)
+            {
+                // Honest failure: bytes exist but this deploy has no bucket
+                // configured. Caller surfaces 404/unavailable, never a URL.
+                return null;
+            }
+            var opened = await _objects.OpenReadAsync(meta.ObjectKey, range, cancellationToken);
+            return new VaultMediaReadResult
+            {
+                MediaId = mediaId,
+                GroupId = meta.GroupId,
+                ContentType = meta.ContentType ?? opened.ContentType,
+                FileName = meta.FileName,
+                TotalLength = opened.TotalLength ?? meta.SizeBytes,
+                Length = opened.Length,
+                Range = range,
+                Stream = opened.Stream,
+            };
+        }
+        if (!meta.HasData)
+        {
+            return null;
+        }
+        var row = await _db.IncidentMedia.AsNoTracking()
+            .Where(m => m.HouseholdId == householdId && m.Id == mediaId)
+            .Select(m => new { m.Data })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (row?.Data is null)
+        {
+            return null;
+        }
+        var data = row.Data;
+        long start = 0;
+        long length = data.LongLength;
+        if (range is not null)
+        {
+            start = Math.Clamp(range.Start, 0, Math.Max(data.LongLength - 1, 0));
+            var end = Math.Min(range.End ?? data.LongLength - 1, data.LongLength - 1);
+            length = Math.Max(end - start + 1, 0);
+        }
+        return new VaultMediaReadResult
+        {
+            MediaId = mediaId,
+            GroupId = meta.GroupId,
+            ContentType = meta.ContentType,
+            FileName = meta.FileName,
+            TotalLength = data.LongLength,
+            Length = length,
+            Range = range is null ? null : new VaultMediaRange(start, start + length - 1),
+            Stream = new MemoryStream(data, (int)start, (int)length, writable: false),
+        };
+    }
+
+    public async Task<int> BackfillObjectStorageAsync(
+        int batchSize, DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_objects.IsConfigured)
+        {
+            return 0;
+        }
+        var take = Math.Clamp(batchSize, 1, 50);
+        // IDs only first, then one row's bytes at a time: bounded memory,
+        // resumable, and re-runs only see rows still holding bytea.
+        var ids = await _db.IncidentMedia.AsNoTracking()
+            .Where(m => m.Status == IncidentMediaStatus.Ready && m.Data != null)
+            .OrderBy(m => m.Id)
+            .Take(take)
+            .Select(m => m.Id)
+            .ToListAsync(cancellationToken);
+        var migrated = 0;
+        foreach (var id in ids)
+        {
+            var row = await _db.IncidentMedia.AsNoTracking()
+                .Where(m => m.Id == id && m.Data != null)
+                .Select(m => new
+                {
+                    m.HouseholdId, m.GroupId, m.Kind, m.ContentType,
+                    m.Sha256, m.Data,
+                })
+                .FirstOrDefaultAsync(cancellationToken);
+            if (row?.Data is null)
+            {
+                continue;
+            }
+            var sha = Convert.ToHexString(SHA256.HashData(row.Data)).ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(row.Sha256)
+                && !string.Equals(row.Sha256, sha, StringComparison.OrdinalIgnoreCase))
+            {
+                // Corrupt/mismatched bytea: leave it in place, never copy
+                // unverified bytes over the only copy.
+                continue;
+            }
+            var key = VaultMediaObjectKey.For(
+                _storage.NormalizedPrefix, row.HouseholdId, row.GroupId, id, row.Kind);
+            await _objects.PutAsync(key, row.Data, row.ContentType, sha, cancellationToken);
+            var updated = await _db.IncidentMedia
+                .Where(m => m.Id == id && m.Data != null)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(m => m.Data, (byte[]?)null)
+                    .SetProperty(m => m.StorageBackend, "s3")
+                    .SetProperty(m => m.ObjectKey, key)
+                    .SetProperty(m => m.Sha256, sha)
+                    .SetProperty(m => m.UpdatedAt, now),
+                    cancellationToken);
+            DetachTracked(new[] { id });
+            migrated += updated;
+        }
+        return migrated;
+    }
+
     public async Task<int> ExpireRetainedBytesAsync(
         DateTimeOffset now, CancellationToken cancellationToken = default)
     {
         // NEVER materialize Data here. The previous implementation loaded
         // every ready clip into memory on every fetcher run and OOM-killed
         // the 512 MB staging service once Vault passed ~100 reports.
-        // Select expired IDs only, in bounded batches, and clear bytes with
-        // a server-side update.
+        // Select expired ID + storage metadata only, in bounded batches.
+        // Object-storage rows: delete the object first; only rows whose
+        // object delete succeeded are marked expired, failures stay Ready
+        // and retry next run (honest, no silent orphan claim).
         const int batchSize = 100;
         var total = 0;
-        // SQLite (tests) cannot translate DateTimeOffset comparisons, so
-        // collect expired IDs from an ID+expiry metadata projection there.
-        // PostgreSQL filters and batches fully server-side below.
-        List<Guid>? fallbackIds = null;
+        List<ExpiredRow>? fallback = null;
         if (!_db.Database.IsNpgsql())
         {
             var ready = await _db.IncidentMedia.AsNoTracking()
                 .Where(m => m.Status == IncidentMediaStatus.Ready
-                            && m.Data != null && m.ExpiresAt != null)
-                .Select(m => new { m.Id, m.ExpiresAt })
+                            && (m.Data != null || m.ObjectKey != null)
+                            && m.ExpiresAt != null)
+                .Select(m => new ExpiredRow(m.Id, m.ObjectKey, m.ExpiresAt))
                 .ToListAsync(cancellationToken);
-            fallbackIds = ready.Where(m => m.ExpiresAt <= now)
-                .OrderBy(m => m.ExpiresAt).Select(m => m.Id).ToList();
+            fallback = ready.Where(m => m.ExpiresAt <= now)
+                .OrderBy(m => m.ExpiresAt).ToList();
         }
         while (true)
         {
-            List<Guid> ids;
-            if (fallbackIds is not null)
+            List<ExpiredRow> batch;
+            if (fallback is not null)
             {
-                ids = fallbackIds.Take(batchSize).ToList();
-                fallbackIds = fallbackIds.Skip(batchSize).ToList();
+                batch = fallback.Take(batchSize).ToList();
+                fallback = fallback.Skip(batchSize).ToList();
             }
             else
             {
-                ids = await _db.IncidentMedia.AsNoTracking()
+                batch = await _db.IncidentMedia.AsNoTracking()
                     .Where(m => m.Status == IncidentMediaStatus.Ready
-                                && m.Data != null
+                                && (m.Data != null || m.ObjectKey != null)
                                 && m.ExpiresAt != null
                                 && m.ExpiresAt <= now)
                     .OrderBy(m => m.ExpiresAt)
                     .Take(batchSize)
-                    .Select(m => m.Id)
+                    .Select(m => new ExpiredRow(m.Id, m.ObjectKey, m.ExpiresAt))
                     .ToListAsync(cancellationToken);
             }
-            if (ids.Count == 0)
+            if (batch.Count == 0)
             {
                 return total;
             }
-            total += await _db.IncidentMedia
-                .Where(m => ids.Contains(m.Id))
-                .ExecuteUpdateAsync(setters => setters
-                    .SetProperty(m => m.Data, (byte[]?)null)
-                    .SetProperty(m => m.Status, IncidentMediaStatus.Unavailable)
-                    .SetProperty(m => m.UnavailableReason, "retention_expired")
-                    .SetProperty(m => m.UpdatedAt, now),
-                    cancellationToken);
-            DetachTracked(ids);
-            if (ids.Count < batchSize)
+            var cleared = new List<Guid>();
+            foreach (var row in batch)
             {
+                if (!string.IsNullOrWhiteSpace(row.ObjectKey))
+                {
+                    if (!_objects.IsConfigured)
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        await _objects.DeleteAsync(row.ObjectKey, cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        continue;
+                    }
+                }
+                cleared.Add(row.Id);
+            }
+            if (cleared.Count > 0)
+            {
+                total += await _db.IncidentMedia
+                    .Where(m => cleared.Contains(m.Id))
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(m => m.Data, (byte[]?)null)
+                        .SetProperty(m => m.ObjectKey, (string?)null)
+                        .SetProperty(m => m.StorageBackend, "database")
+                        .SetProperty(m => m.Status, IncidentMediaStatus.Unavailable)
+                        .SetProperty(m => m.UnavailableReason, "retention_expired")
+                        .SetProperty(m => m.UpdatedAt, now),
+                        cancellationToken);
+                DetachTracked(cleared);
+            }
+            if (batch.Count < batchSize)
+            {
+                return total;
+            }
+            if (cleared.Count == 0)
+            {
+                // Every delete failed (e.g. bucket unreachable): stop rather
+                // than loop forever on the same batch; next run retries.
                 return total;
             }
         }
     }
+
+    private sealed record ExpiredRow(Guid Id, string? ObjectKey, DateTimeOffset? ExpiresAt);
 
     /// <summary>
     /// ExecuteUpdate bypasses the change tracker; drop any tracked copies of

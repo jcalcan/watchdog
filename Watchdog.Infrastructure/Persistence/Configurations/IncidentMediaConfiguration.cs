@@ -30,9 +30,13 @@ internal sealed class IncidentMediaConfiguration : IEntityTypeConfiguration<Inci
         builder.Property(m => m.FileName).HasColumnName("file_name").HasMaxLength(256);
         builder.Property(m => m.SizeBytes).HasColumnName("size_bytes");
         builder.Property(m => m.Sha256).HasColumnName("sha256").HasMaxLength(64);
-        // Staging storage: PostgreSQL bytea (SQLite blob in tests). Production
-        // object-storage migration replaces this column behind the store API.
+        // Default storage: PostgreSQL bytea (SQLite blob in tests). When
+        // S3-compatible object storage is configured, Data stays null and
+        // ObjectKey points at the private object instead.
         builder.Property(m => m.Data).HasColumnName("data");
+        builder.Property(m => m.StorageBackend).HasColumnName("storage_backend")
+            .HasMaxLength(32).IsRequired().HasDefaultValue("database");
+        builder.Property(m => m.ObjectKey).HasColumnName("object_key").HasMaxLength(512);
         builder.Property(m => m.MediaTimestampAt).HasColumnName("media_timestamp_at").AsUtcTimestamp(_isNpgsql);
         builder.Property(m => m.MediaDurationMs).HasColumnName("media_duration_ms");
         builder.Property(m => m.MediaOrigin).HasColumnName("media_origin").HasMaxLength(64);

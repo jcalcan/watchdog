@@ -151,9 +151,22 @@ public static class InfrastructureServiceCollectionExtensions
     /// disabled in tests and driven via IncidentMediaFetchService.RunOnceAsync.
     /// </summary>
     public static IServiceCollection AddIncidentMedia(
-        this IServiceCollection services, IncidentMediaOptions options, bool runFetcher = true)
+        this IServiceCollection services, IncidentMediaOptions options,
+        bool runFetcher = true, VaultObjectStorageOptions? storage = null)
     {
+        storage ??= new VaultObjectStorageOptions();
+        storage.Validate();
         services.AddSingleton(options.Normalized());
+        services.AddSingleton(storage);
+        if (storage.IsS3)
+        {
+            services.AddSingleton<IVaultMediaObjectStore>(
+                _ => new S3VaultMediaObjectStore(storage));
+        }
+        else
+        {
+            services.AddSingleton<IVaultMediaObjectStore, DisabledVaultMediaObjectStore>();
+        }
         services.AddScoped<IIncidentMediaStore, EfIncidentMediaStore>();
         services.AddScoped<IncidentMediaFetchService>();
         if (runFetcher)

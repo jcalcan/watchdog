@@ -9,11 +9,11 @@ public enum IncidentMediaStatus
 }
 
 /// <summary>
-/// One snapshot or clip attached to an incident group/device. Bytes are stored
-/// in the database for staging (bytea on PostgreSQL) with configured size caps
-/// and retention; production should move <see cref="Data"/> to object storage
-/// behind the same store contract. Ring tokens and pre-signed URLs are never
-/// stored here.
+/// One snapshot or clip attached to an incident group/device. Bytes live in
+/// PostgreSQL bytea by default, or in private S3-compatible object storage
+/// when configured (<see cref="StorageBackend"/> = "s3", key in
+/// <see cref="ObjectKey"/>, <see cref="Data"/> null). Ring tokens, object
+/// URLs, and pre-signed URLs are never stored here.
 /// </summary>
 public class IncidentMedia
 {
@@ -40,6 +40,10 @@ public class IncidentMedia
     public long? SizeBytes { get; set; }
     public string? Sha256 { get; set; }
     public byte[]? Data { get; set; }
+    /// <summary>"database" (bytea) or "s3" (private object storage).</summary>
+    public string StorageBackend { get; set; } = "database";
+    /// <summary>Private object key when StorageBackend is "s3"; never a URL.</summary>
+    public string? ObjectKey { get; set; }
     public DateTimeOffset? MediaTimestampAt { get; set; }
     public long? MediaDurationMs { get; set; }
     public string? MediaOrigin { get; set; }

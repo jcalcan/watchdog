@@ -128,15 +128,15 @@ public sealed class AccountController : ControllerBase
 
         foreach (var item in data.Media.Where(m => m.ZipPath is not null))
         {
-            var bytes = await _account.GetMediaBytesAsync(
+            await using var opened = await _account.OpenMediaStreamAsync(
                 _current.HouseholdId, item.Id, cancellationToken);
-            if (bytes is null)
+            if (opened is null)
             {
                 continue;
             }
             var entry = zip.CreateEntry(item.ZipPath!, CompressionLevel.NoCompression);
             await using var stream = entry.Open();
-            await stream.WriteAsync(bytes, cancellationToken);
+            await opened.Stream.CopyToAsync(stream, cancellationToken);
         }
 
         return new EmptyResult();
@@ -204,6 +204,12 @@ public sealed class AccountController : ControllerBase
                     title: "Owner only",
                     detail: "Only the household owner can delete the account.",
                     statusCode: StatusCodes.Status403Forbidden);
+            case AccountDeletionOutcome.StorageFailed:
+                return Problem(
+                    title: "Media storage unavailable",
+                    detail: "Stored Vault media could not be deleted from object " +
+                        "storage, so the account was not deleted. Try again.",
+                    statusCode: StatusCodes.Status502BadGateway);
             case AccountDeletionOutcome.InvalidConfirmation:
                 return Problem(
                     title: "Confirmation required",
