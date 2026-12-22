@@ -1,0 +1,169 @@
+# Production configuration checklist — Watchdog for Ring
+
+Independent project, not endorsed by Ring. Nothing in this checklist has
+been executed: no DNS, Ring portal, Render, or spending change is made by
+this document. Juan approves each step before it happens.
+
+## 1. Domain decision (Juan must choose)
+
+Domain owned: `watchdogforring.com` (SES identity already verified for
+sending from `login@watchdogforring.com`).
+
+| Option | Layout | Pros | Cons |
+| --- | --- | --- | --- |
+| A. Root app (recommended for launch) | `watchdogforring.com` serves landing signed-out, dashboard signed-in, `/privacy` `/terms` `/support` `/signin` | One origin, one Render service, PWA scope and cookies unchanged, Ring URLs simple | Marketing and app share one deploy |
+| B. App subdomain | Root = landing/legal, `app.watchdogforring.com` = dashboard/PWA | Cleaner separation later, marketing can move hosts | Two services or host routing, PWA install origin changes, cookie/session split, Ring Account Link and webhook URLs point at subdomain, more DNS/TLS surface |
+
+Recommendation: **A for March 1 launch.** The code already serves landing,
+legal, support, sign-in, dashboard, API, and webhooks from one origin.
+Split later only if marketing needs it. Add `www` as a redirect to root
+either way.
+
+Ring production URLs under option A:
+
+- Account Link: `https://watchdogforring.com/ring/link`
+- App Homepage: `https://watchdogforring.com/`
+- Token Exchange: `https://watchdogforring.com/auth/ring/token-exchange`
+- Webhook: `https://watchdogforring.com/webhooks/ring`
+- Website: `https://watchdogforring.com/`
+- Support: `https://watchdogforring.com/support`
+- Privacy: `https://watchdogforring.com/privacy`
+- Terms: `https://watchdogforring.com/terms`
+
+Changing Account Link, App Homepage, or Token Exchange URL in the Ring
+portal requires re-validation of that environment. Webhook URL changes do
+not. Validate production settings before certification submission.
+
+## 2. Render production service
+
+Create a **separate** production service and database. Do not promote
+staging in place: staging keeps its own Ring staging settings, test users,
+and data.
+
+- Web service: Docker, same `Dockerfile`, branch to be decided (release
+  branch or `week1-watchdog`), `healthCheckPath: /health/live`,
+  autoDeploy **off** until first production deploy is verified by hand.
+- Sizing: staging Starter (512 MB) OOMed once from a media query bug, fixed
+  in `3662408`/`f0706c6`, memory then ~25-30%. Production start: one size
+  up from Starter for headroom under real webhook/media load, or Starter
+  with memory alerting and a same-day upgrade path. Juan decides with
+  current Render pricing in front of him. No price is quoted here because
+  pricing must be rechecked at purchase time.
+- Database: separate Render PostgreSQL, disk sized for media bytea until
+  object storage lands (see section 7). A 30-second clip can be several
+  MB; 90-day retention multiplies fast. Start disk at least 10 GB if
+  bytea stays, or ship object storage first and keep disk small.
+- Custom domain + TLS in Render, then DNS records at the registrar.
+  Verify HTTPS, HSTS header, and that `APP_BASE_URL` matches the public
+  origin exactly.
+- Keep staging running for Ring staging validation and pre-release tests.
+
+## 3. Environment variables (names only)
+
+Same names as staging (`render.yaml`, `.env.example`). Production values
+are **new** secrets, never copies of staging values where separation is
+possible.
+
+| Name | Production note |
+| --- | --- |
+| `ASPNETCORE_ENVIRONMENT` | `Production` |
+| `DATABASE_URL` | Wired from production DB |
+| `WATCHDOG_APPLY_MIGRATIONS` | `true` first boot only, then `false` |
+| `Ring__UseLive` | `true` (mock refused in Production) |
+| `TOKEN_ENCRYPTION_KEY` (+ `_ACTIVE_ID`, prior keys) | New production key, versioned rotation wired |
+| `RING_CLIENT_ID` / `RING_CLIENT_SECRET` / `RING_HMAC_SIGNATURE_KEY` | Same Ring app credentials; staging/production differ by portal endpoint settings, not credentials |
+| `RING_API_BASE_URL` / `RING_AUTH_BASE_URL` | Ring API / OAuth bases |
+| `RING_USER_AGENT` / `RING_HARDWARE_ID` | WAF-required, stable values, 406 if missing |
+| `APP_BASE_URL` | `https://watchdogforring.com` under option A |
+| `EMAIL_PROVIDER` | `ses` |
+| `AWS_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Least-privilege SES send-only IAM user, separate key from staging |
+| `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `login@watchdogforring.com`, display name decided by Juan |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | **New** production key pair; rotating later invalidates subscriptions, generate once |
+| `VAULT_MEDIA_ENABLED` / `VAULT_CLIP_DURATION_SECONDS` / `VAULT_MAX_SNAPSHOT_BYTES` / `VAULT_MAX_CLIP_BYTES` / `VAULT_MEDIA_RETENTION_DAYS` | Defaults 30s, 5 MiB, 50 MiB, 90 days unless Juan changes retention |
+| `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command` | `Warning` |
+
+Fail-closed startup already enforced: no mock Ring in Production, no
+missing Ring vars, no missing email provider, migrations failure exits.
+
+## 4. Backups and restore
+
+- [ ] Confirm Render automated daily backups on the production DB and
+      their retention for the chosen plan.
+- [ ] Manual `pg_dump` before first production migration and before any
+      destructive migration.
+- [ ] Restore drill on a scratch DB before launch: restore, boot a
+      throwaway instance, `/health/ready` 200, spot-check a household,
+      alerts, and one Vault media row. Record date and result here.
+- [ ] Decide backup retention vs the 90-day media retention promise:
+      backups containing media bytes must age out on a stated schedule or
+      the privacy policy must say so.
+
+## 5. Migrations and deploys
+
+- [ ] Additive migrations only where possible; destructive changes get a
+      backup plus a rollback note in the PR/commit.
+- [ ] Deploy order: push, manual Render deploy, watch logs for migration
+      line, `/health/live`, `/health/ready`, sign-in code email, one test
+      webhook/alert, Vault detail.
+- [ ] Rollback: Render Deploys, last known-good. Schema rollback is a DB
+      restore, not an image rollback; say so in the incident note.
+- [ ] Never deploy during Ring certification review without telling the
+      reviewer if behavior changes.
+
+## 6. Email, push, Ring endpoints
+
+- SES: domain identity verified, DKIM/SPF/DMARC published, production
+  access granted, send-only IAM policy pinned to
+  `login@watchdogforring.com`. Create `support@watchdogforring.com`
+  mailbox or alias before the support page goes public; the page already
+  publishes that address. Decide who reads it and response-time promise.
+- VAPID: generate production pair once, store private key only in Render.
+  Test iOS Home Screen install, Android install, desktop push.
+- Ring portal production tab: enter production URLs from section 1, save,
+  run Validate account linking, link a real account end to end, trigger
+  motion/sensor/doorbell, confirm webhook, alert, push, Vault media.
+- Scopes stay minimal: Cameras and Doorbells on, Contact Sensors on,
+  two-way talk and everything else off. After certification scopes can be
+  added but not removed without Ring Support.
+
+## 7. Media object storage migration (before scale)
+
+Staging stores snapshot/clip bytes in PostgreSQL `bytea`. Before public
+scale: private S3/R2 bucket behind `IIncidentMediaStore`, metadata/hash/
+status stays in PostgreSQL, serve through the authenticated household
+endpoint or short-lived signed URLs issued only after authorization,
+migrate bytea rows by copy, SHA-256 verify, then null `data`. Retention
+job deletes objects at 90 days. No public share links unless Juan
+approves a signed, expiring, revocable design.
+
+## 8. Monitoring and alerts
+
+- [ ] External uptime check on `/health/live` and `/health/ready` with
+      alert to Juan (email at minimum).
+- [ ] Render memory/CPU alerts; OOM email was the first signal last time.
+- [ ] Log review habit: webhook receipt failures, token refresh failures,
+      push failures, SES bounces/complaints, media unavailable rate.
+- [ ] Weekly check: DB disk growth vs media retention, backup success,
+      certificate/domain expiry, SES quota.
+- [ ] Status communication: support page note template for outages.
+
+## 9. Security review status
+
+Already in code: HMAC webhook verification, encrypted Ring tokens
+(AES-256-GCM, versioned keys), hashed sign-in/session tokens, CSRF on
+state-changing endpoints, rate limits on auth and webhook, household
+scoping on data endpoints, security headers (CSP, frame denial, nosniff,
+referrer, permissions, HSTS outside Development), no CORS (single
+origin), problem-details errors without stack traces, secrets names-only
+in blueprint.
+
+Open before launch:
+
+- [ ] Self-service account deletion and full data export, or keep the
+      support-request path stated in the privacy policy.
+- [ ] Dependency and container image vulnerability scan in CI.
+- [ ] Penetration sanity pass: IDOR on Vault/media/devices, auth rate
+      limits, webhook replay, session fixation.
+- [ ] Incident response note: who rotates which secret, in what order
+      (staging runbook already documents rotation).
+- [ ] Legal review of privacy/terms and the effective date placeholder.
