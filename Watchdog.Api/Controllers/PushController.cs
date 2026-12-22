@@ -19,14 +19,17 @@ public sealed class PushController : ControllerBase
 {
     private readonly INotificationStore _store;
     private readonly IPushSender _push;
+    private readonly PushDeliveryDispatcher _dispatcher;
     private readonly CurrentSession _current;
     private readonly IClock _clock;
 
     public PushController(
-        INotificationStore store, IPushSender push, CurrentSession current, IClock clock)
+        INotificationStore store, IPushSender push, PushDeliveryDispatcher dispatcher,
+        CurrentSession current, IClock clock)
     {
         _store = store;
         _push = push;
+        _dispatcher = dispatcher;
         _current = current;
         _clock = clock;
     }
@@ -87,6 +90,32 @@ public sealed class PushController : ControllerBase
         var removed = await _store.DeletePushSubscriptionAsync(
             _current.HouseholdId, body.Endpoint, cancellationToken);
         return Ok(new { unsubscribed = removed });
+    }
+
+    /// <summary>
+    /// POST /api/push/test — onboarding test alert to this household's devices.
+    /// Authenticated + CSRF via RequireSession; rate limited server-side.
+    /// </summary>
+    [HttpPost("test")]
+    public async Task<IActionResult> Test(CancellationToken cancellationToken)
+    {
+        var result = await _dispatcher.SendTestAsync(_current.HouseholdId, cancellationToken);
+        if (!result.Configured)
+        {
+            return Problem(title: "Web push is not configured on the server",
+                statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+        if (result.RateLimited)
+        {
+            return Problem(title: "A test alert was just sent. Wait a minute before sending another.",
+                statusCode: StatusCodes.Status429TooManyRequests);
+        }
+        if (result.Subscriptions == 0)
+        {
+            return Problem(title: "Enable phone alerts on a device first.",
+                statusCode: StatusCodes.Status409Conflict);
+        }
+        return Ok(result);
     }
 
     private static bool IsValidEndpoint(string? endpoint) =>

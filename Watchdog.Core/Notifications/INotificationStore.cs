@@ -143,6 +143,10 @@ public interface INotificationStore
 
     Task SavePushDeliveryAsync(PushDelivery delivery, CancellationToken cancellationToken = default);
 
+    /// <summary>Newest delivery for a household whose dedupe key starts with the prefix, or null.</summary>
+    Task<PushDelivery?> GetLatestPushDeliveryAsync(
+        Guid householdId, string dedupePrefix, CancellationToken cancellationToken = default);
+
     /// <summary>Prunes an expired subscription by id (deliveries keep history via SetNull).</summary>
     Task DeletePushSubscriptionByIdAsync(Guid subscriptionId, CancellationToken cancellationToken = default);
 }

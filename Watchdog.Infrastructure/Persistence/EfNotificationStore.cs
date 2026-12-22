@@ -449,6 +449,15 @@ public sealed class EfNotificationStore : INotificationStore
         await _db.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task<PushDelivery?> GetLatestPushDeliveryAsync(
+        Guid householdId, string dedupePrefix, CancellationToken cancellationToken = default)
+    {
+        var rows = await _db.PushDeliveries.AsNoTracking()
+            .Where(x => x.HouseholdId == householdId && x.DedupeKey.StartsWith(dedupePrefix))
+            .ToListAsync(cancellationToken);
+        return rows.OrderByDescending(x => x.CreatedAt).FirstOrDefault();
+    }
+
     public async Task DeletePushSubscriptionByIdAsync(
         Guid subscriptionId, CancellationToken cancellationToken = default)
     {

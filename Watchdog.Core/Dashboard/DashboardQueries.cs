@@ -144,6 +144,15 @@ public interface IDashboardQueries
         Guid householdId, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Derived onboarding progress for the household: Ring link state, active
+    /// device count, push subscription count, and when a test push last sent.
+    /// No separate progress table; every step reflects real rows, so it can
+    /// never claim a step the household has not actually completed.
+    /// </summary>
+    Task<OnboardingStatusView> GetOnboardingStatusAsync(
+        Guid householdId, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Incident Vault list: incidents newest-first, filtered by device, event
     /// type, date range, and free-text search over device name / event type /
     /// sub-type. Household-scoped, safe fields only.
@@ -253,4 +262,21 @@ public static class LinkStatus
     public const string Awaiting = "awaiting";
     public const string Claimed = "claimed";
     public const string NeedsRelink = "needs_relink";
+}
+
+/// <summary>
+/// Guided onboarding progress, derived honestly from real household rows.
+/// Carries counts and safe timestamps only; never Ring ids or endpoints.
+/// </summary>
+public sealed record OnboardingStatusView(
+    string LinkState,
+    int DeviceCount,
+    int PushSubscriptionCount,
+    DateTimeOffset? TestPushSentAt)
+{
+    public bool RingLinked => LinkState == LinkStatus.Claimed;
+    public bool DevicesDiscovered => DeviceCount > 0;
+    public bool PhoneAlertsEnabled => PushSubscriptionCount > 0;
+    public bool TestAlertSent => TestPushSentAt is not null;
+    public bool Complete => RingLinked && DevicesDiscovered && PhoneAlertsEnabled && TestAlertSent;
 }

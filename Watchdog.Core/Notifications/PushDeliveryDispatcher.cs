@@ -63,6 +63,64 @@ public sealed class PushDeliveryDispatcher
         return subscriptions.Count;
     }
 
+    /// <summary>Outcome counts for one onboarding test push.</summary>
+    public sealed record TestPushResult(
+        bool Configured, bool RateLimited, int Subscriptions,
+        int Sent, int Failed, int Pruned, int Pending);
+
+    /// <summary>
+    /// Sends one onboarding test push to every household subscription right now
+    /// and reports honest per-subscription outcomes. Rate limited to one test
+    /// per household per minute so the button cannot spam devices. Transient
+    /// failures stay pending and retry through the normal dispatcher.
+    /// </summary>
+    public async Task<TestPushResult> SendTestAsync(
+        Guid householdId, CancellationToken cancellationToken = default)
+    {
+        if (!_sender.IsConfigured)
+        {
+            return new TestPushResult(false, false, 0, 0, 0, 0, 0);
+        }
+        var now = _clock.UtcNow;
+        var latest = await _store.GetLatestPushDeliveryAsync(householdId, "test:", cancellationToken);
+        if (latest is not null && now - latest.CreatedAt < TimeSpan.FromMinutes(1))
+        {
+            return new TestPushResult(true, true, 0, 0, 0, 0, 0);
+        }
+        var subscriptions = await _store.GetPushSubscriptionsAsync(householdId, cancellationToken);
+        var dedupeKey = $"test:{Guid.NewGuid():N}";
+        int sent = 0, failed = 0, pruned = 0, pending = 0;
+        foreach (var sub in subscriptions)
+        {
+            var delivery = new PushDelivery
+            {
+                Id = Guid.NewGuid(),
+                HouseholdId = householdId,
+                SubscriptionId = sub.Id,
+                Subscription = sub,
+                DedupeKey = dedupeKey,
+                Title = "Watchdog test alert",
+                Body = "Phone alerts are working. Real incidents will arrive like this, one per incident.",
+                Url = "/",
+                Status = PushDeliveryStatus.Pending,
+                CreatedAt = now,
+            };
+            if (!await _store.TryCreatePushDeliveryAsync(delivery, cancellationToken))
+            {
+                continue;
+            }
+            await ProcessOneAsync(delivery, now, cancellationToken);
+            switch (delivery.Status)
+            {
+                case PushDeliveryStatus.Sent: sent++; break;
+                case PushDeliveryStatus.Failed: failed++; break;
+                case PushDeliveryStatus.Pruned: pruned++; break;
+                default: pending++; break;
+            }
+        }
+        return new TestPushResult(true, false, subscriptions.Count, sent, failed, pruned, pending);
+    }
+
     public async Task<int> RunOnceAsync(int batchSize = 50, CancellationToken cancellationToken = default)
     {
         if (!_sender.IsConfigured)

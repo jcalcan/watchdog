@@ -313,6 +313,27 @@ public sealed class EfDashboardQueries : IDashboardQueries
         return new LinkStatusView(state, state == LinkStatus.Claimed ? link.LinkedAt : null, null);
     }
 
+    public async Task<OnboardingStatusView> GetOnboardingStatusAsync(
+        Guid householdId, CancellationToken cancellationToken = default)
+    {
+        var link = await GetLinkStatusAsync(householdId, cancellationToken);
+        var deviceCount = await _db.Devices
+            .CountAsync(d => d.HouseholdId == householdId && d.RemovedAt == null, cancellationToken);
+        var pushCount = await _db.PushSubscriptions
+            .CountAsync(x => x.HouseholdId == householdId, cancellationToken);
+        // Materialize sent times client-side (SQLite cannot order DateTimeOffset).
+        var testSent = await _db.PushDeliveries.AsNoTracking()
+            .Where(x => x.HouseholdId == householdId
+                && x.DedupeKey.StartsWith("test:")
+                && x.Status == PushDeliveryStatus.Sent
+                && x.SentAt != null)
+            .Select(x => x.SentAt)
+            .ToListAsync(cancellationToken);
+        return new OnboardingStatusView(
+            link.State, deviceCount, pushCount,
+            testSent.Count == 0 ? null : testSent.Max());
+    }
+
 
     // --- Incident Vault ---------------------------------------------------
     // Built entirely from existing rows (alerts, health conditions/notifications,
