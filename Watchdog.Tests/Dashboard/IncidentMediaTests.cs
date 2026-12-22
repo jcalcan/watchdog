@@ -1,6 +1,8 @@
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Watchdog.Core.Domain;
 using Watchdog.Core.Linking;
@@ -219,6 +221,160 @@ public class IncidentMediaTests
             (await anon.GetAsync($"/api/vault/incidents/{groupId}/media/{mediaId}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
             (await client.GetAsync($"/api/vault/incidents/{Guid.NewGuid()}/media/{mediaId}")).StatusCode);
+    }
+
+
+    [Fact]
+    public async Task Expire_retention_never_selects_bytes_and_batches()
+    {
+        var capture = new SqlCaptureInterceptor();
+        var connection = new Microsoft.Data.Sqlite.SqliteConnection("DataSource=:memory:");
+        connection.Open();
+        using var _ = connection;
+        var options = new DbContextOptionsBuilder<WatchdogDbContext>()
+            .UseSqlite(connection)
+            .AddInterceptors(capture)
+            .Options;
+        using var db = new WatchdogDbContext(options);
+        db.Database.EnsureCreated();
+        var seed = SeedHousehold(db);
+        // 205 expired rows crosses the 100-row batch boundary twice; each
+        // carries a payload so any bytea materialization is real work.
+        var payload = new byte[64 * 1024];
+        for (var i = 0; i < 205; i++)
+        {
+            db.IncidentMedia.Add(MediaRow(seed, Guid.NewGuid(), IncidentMediaStatus.Ready,
+                payload, expiresAt: T0.AddDays(-1), groupId: Guid.NewGuid()));
+        }
+        var freshId = Guid.NewGuid();
+        db.IncidentMedia.Add(MediaRow(seed, freshId, IncidentMediaStatus.Ready,
+            payload, expiresAt: T0.AddDays(30)));
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+        capture.Commands.Clear();
+
+        var store = new EfIncidentMediaStore(db, new IncidentMediaOptions());
+        var expired = await store.ExpireRetainedBytesAsync(T0);
+
+        Assert.Equal(205, expired);
+        // No SELECT may project the data column (WHERE data IS NOT NULL is
+        // fine; returning bytes to the client is the OOM). Updates clear it
+        // server-side.
+        foreach (var sql in capture.Commands.Where(c =>
+                     c.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)))
+        {
+            var selectList = sql[..sql.IndexOf("FROM", StringComparison.OrdinalIgnoreCase)];
+            Assert.DoesNotContain("\"data\"", selectList, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.Contains(capture.Commands, c =>
+            c.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase));
+        db.ChangeTracker.Clear();
+        var fresh = await db.IncidentMedia.AsNoTracking()
+            .Where(m => m.Id == freshId).Select(m => new { m.Status, HasData = m.Data != null })
+            .SingleAsync();
+        Assert.Equal(IncidentMediaStatus.Ready, fresh.Status);
+        Assert.True(fresh.HasData);
+        Assert.Equal(205, await db.IncidentMedia.CountAsync(m =>
+            m.Status == IncidentMediaStatus.Unavailable
+            && m.UnavailableReason == "retention_expired" && m.Data == null));
+    }
+
+    [Fact]
+    public async Task Detail_and_metadata_queries_never_select_bytes()
+    {
+        var capture = new SqlCaptureInterceptor();
+        var connection = new Microsoft.Data.Sqlite.SqliteConnection("DataSource=:memory:");
+        connection.Open();
+        using var _ = connection;
+        var options = new DbContextOptionsBuilder<WatchdogDbContext>()
+            .UseSqlite(connection)
+            .AddInterceptors(capture)
+            .Options;
+        using var db = new WatchdogDbContext(options);
+        db.Database.EnsureCreated();
+        var seed = SeedHousehold(db);
+        db.IncidentMedia.Add(MediaRow(seed, Guid.NewGuid(), IncidentMediaStatus.Ready,
+            new byte[1024 * 1024], expiresAt: T0.AddDays(30)));
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+        capture.Commands.Clear();
+
+        var detail = await new EfDashboardQueries(db)
+            .GetIncidentDetailAsync(seed.Household, seed.Group);
+        var metadata = await new EfIncidentMediaStore(db, new IncidentMediaOptions())
+            .GetMetadataForIncidentAsync(seed.Household, seed.Group);
+
+        Assert.NotNull(detail);
+        Assert.Single(detail!.Media);
+        Assert.Single(metadata);
+        foreach (var sql in capture.Commands.Where(c =>
+                     c.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                     && c.Contains("incident_media", StringComparison.OrdinalIgnoreCase)))
+        {
+            var selectList = sql[..sql.IndexOf("FROM", StringComparison.OrdinalIgnoreCase)];
+            Assert.DoesNotContain("\"data\"", selectList, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static IncidentMedia MediaRow(
+        Seed seed, Guid id, IncidentMediaStatus status, byte[]? data,
+        DateTimeOffset? expiresAt, Guid? groupId = null) => new()
+    {
+        Id = id, HouseholdId = seed.Household, GroupId = groupId ?? seed.Group,
+        AlertId = seed.CameraAlert, DeviceId = seed.Camera, Kind = MediaKind.Clip,
+        Status = status, EventType = "motion_detected", EventAt = T0,
+        RequestedStartAt = T0, ContentType = "video/mp4", FileName = "clip.mp4",
+        SizeBytes = data?.LongLength, Data = data,
+        NextAttemptAt = T0, DeadlineAt = T0, CreatedAt = T0, UpdatedAt = T0,
+        FetchedAt = T0, ExpiresAt = expiresAt,
+    };
+
+    private sealed class SqlCaptureInterceptor : DbCommandInterceptor
+    {
+        public List<string> Commands { get; } = new();
+        public override InterceptionResult<System.Data.Common.DbDataReader> ReaderExecuting(
+            System.Data.Common.DbCommand command, CommandEventData eventData,
+            InterceptionResult<System.Data.Common.DbDataReader> result)
+        {
+            Commands.Add(command.CommandText);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+        public override ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData,
+            InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+        public override InterceptionResult<int> NonQueryExecuting(
+            System.Data.Common.DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result)
+        {
+            Commands.Add(command.CommandText);
+            return base.NonQueryExecuting(command, eventData, result);
+        }
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+        public override InterceptionResult<object> ScalarExecuting(
+            System.Data.Common.DbCommand command, CommandEventData eventData,
+            InterceptionResult<object> result)
+        {
+            Commands.Add(command.CommandText);
+            return base.ScalarExecuting(command, eventData, result);
+        }
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(
+            System.Data.Common.DbCommand command, CommandEventData eventData,
+            InterceptionResult<object> result, CancellationToken cancellationToken = default)
+        {
+            Commands.Add(command.CommandText);
+            return base.ScalarExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 
     private sealed record MeDto(Guid UserId, Guid HouseholdId);
