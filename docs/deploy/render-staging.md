@@ -77,6 +77,9 @@ here creates Ring credentials or makes live Ring calls.
 | `VAULT_MAX_SNAPSHOT_BYTES`                    | snapshot cap (default 5 MiB)            | no                |
 | `VAULT_MAX_CLIP_BYTES`                        | clip cap (default 50 MiB)               | no                |
 | `VAULT_MEDIA_RETENTION_DAYS`                  | stored-byte retention (default 90)      | no                |
+| `VAULT_STORAGE_PROVIDER`                      | `database` (default) or `s3`            | no                |
+| `VAULT_S3_BUCKET` / `VAULT_S3_ENDPOINT` / `VAULT_S3_REGION` | private bucket (R2 endpoint / AWS region) | no |
+| `VAULT_S3_ACCESS_KEY_ID` / `VAULT_S3_SECRET_ACCESS_KEY` | bucket-scoped Vault key pair | **yes** |
 
 ### Least-privilege SES IAM policy (watchdogforring.com — no account/keys created here)
 
@@ -141,14 +144,14 @@ requested clip range ends, and records only a safe unavailable-reason category.
 Ring tokens and pre-signed URLs are never stored, logged, or sent to clients.
 
 Staging stores bytes in PostgreSQL `incident_media.data` (`bytea`) with the caps
-and retention above. Watch the 1 GB staging database: a 30-second clip can be
-several MB. Before production scale, move bytes to private object storage
-(S3/R2) behind `IIncidentMediaStore`, keep metadata/hash/status in PostgreSQL,
-serve through the same authenticated household endpoint or short-lived signed
-URLs generated only after authorization, and migrate existing bytea rows by
-copying bytes, verifying SHA-256, then nulling `data`. Report ZIPs and media
-downloads currently require the signed-in household session; there is no public
-share link.
+and retention above until object storage is configured. Watch the 1 GB staging
+database: a 30-second clip can be several MB. S3-compatible object storage
+(AWS S3 / Cloudflare R2) is implemented behind `IVaultMediaObjectStore` and
+turns on with `VAULT_STORAGE_PROVIDER=s3` + `VAULT_S3_*` env vars; existing
+bytea rows backfill gradually with SHA-256 verification. Reads stay on the
+authenticated household endpoint with no public/pre-signed URLs. Setup steps:
+`docs/production/vault-object-storage.md`. Report ZIPs and media downloads
+require the signed-in household session; there is no public share link.
 
 ## Expected monthly cost (staging, approximate — confirm current Render pricing)
 

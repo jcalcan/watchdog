@@ -128,13 +128,14 @@ missing Ring vars, no missing email provider, migrations failure exits.
 
 ## 7. Media object storage migration (before scale)
 
-Staging stores snapshot/clip bytes in PostgreSQL `bytea`. Before public
-scale: private S3/R2 bucket behind `IIncidentMediaStore`, metadata/hash/
-status stays in PostgreSQL, serve through the authenticated household
-endpoint or short-lived signed URLs issued only after authorization,
-migrate bytea rows by copy, SHA-256 verify, then null `data`. Retention
-job deletes objects at 90 days. No public share links unless Juan
-approves a signed, expiring, revocable design.
+Implemented, disabled by default: private S3/R2 bucket behind
+`IVaultMediaObjectStore`, metadata/hash/status stays in PostgreSQL,
+served only through the authenticated household endpoint (no public or
+pre-signed URLs), resumable SHA-256-verified bytea backfill, retention
+and account deletion remove objects. Juan still must create the bucket +
+scoped token and set `VAULT_STORAGE_PROVIDER=s3` + `VAULT_S3_*` env vars;
+exact steps, bucket policy, CORS (none), lifecycle, and cost notes are in
+`docs/production/vault-object-storage.md`.
 
 ## 8. Monitoring and alerts
 
