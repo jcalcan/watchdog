@@ -64,8 +64,31 @@ public interface IIncidentMediaStore
         int batchSize, DateTimeOffset now,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Owner-only purge of every existing Vault snapshot/clip for one
+    /// household: deletes DB bytea and object-storage objects in bounded
+    /// batches and marks rows unavailable/retention_expired. Account,
+    /// devices, alerts, and incident timelines are preserved. Requires the
+    /// exact typed confirmation "DELETE MEDIA".
+    /// </summary>
+    Task<VaultMediaPurgeResult> PurgeAllForHouseholdAsync(
+        Guid userId, Guid householdId, string? confirmation,
+        DateTimeOffset now, CancellationToken cancellationToken = default);
+
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }
+
+public enum VaultMediaPurgeOutcome
+{
+    Purged,
+    NotOwner,
+    InvalidConfirmation,
+    /// <summary>Some objects could not be deleted; those rows stay Ready for retry.</summary>
+    PartialFailure,
+}
+
+public sealed record VaultMediaPurgeResult(
+    VaultMediaPurgeOutcome Outcome, int PurgedCount, int FailedCount);
 
 /// <summary>Incident media row without the stored bytea/blob payload.</summary>
 public sealed record IncidentMediaMetadata(

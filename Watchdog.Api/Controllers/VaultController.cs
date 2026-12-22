@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Watchdog.Api.Auth;
 using Watchdog.Core.Abstractions;
 using Watchdog.Core.Dashboard;
@@ -139,6 +140,49 @@ public sealed class VaultController : ControllerBase
         var updated = await _queries.GetIncidentDetailAsync(
             _current.HouseholdId, groupId, cancellationToken);
         return Ok(new { queued = changed, detail = updated });
+    }
+
+
+    public sealed record PurgeMediaBody(string? Confirmation);
+
+    /// <summary>
+    /// POST /api/vault/media/purge — owner-only, CSRF-protected purge of all
+    /// existing Vault snapshots/clips (DB bytea + object storage), marking
+    /// rows unavailable/retention_expired. Account, devices, alerts, and
+    /// timelines are preserved. Requires typed "DELETE MEDIA".
+    /// </summary>
+    [HttpPost("media/purge")]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> PurgeMedia(
+        [FromBody] PurgeMediaBody body, CancellationToken cancellationToken)
+    {
+        var result = await _media.PurgeAllForHouseholdAsync(
+            _current.UserId, _current.HouseholdId, body?.Confirmation,
+            _clock.UtcNow, cancellationToken);
+        return result.Outcome switch
+        {
+            VaultMediaPurgeOutcome.Purged => Ok(new
+            {
+                purged = true,
+                purgedCount = result.PurgedCount,
+                message = "All Vault snapshots and clips were deleted. " +
+                    "Your account, devices, alerts, and incident timelines were kept.",
+            }),
+            VaultMediaPurgeOutcome.NotOwner => Problem(
+                title: "Owner only",
+                detail: "Only the household owner can delete all Vault media.",
+                statusCode: StatusCodes.Status403Forbidden),
+            VaultMediaPurgeOutcome.InvalidConfirmation => Problem(
+                title: "Confirmation required",
+                detail: "Type DELETE MEDIA exactly to confirm.",
+                statusCode: StatusCodes.Status400BadRequest),
+            _ => Problem(
+                title: "Media storage unavailable",
+                detail: $"{result.PurgedCount} item(s) were deleted, but " +
+                    $"{result.FailedCount} could not be deleted from object " +
+                    "storage and were kept. Try again.",
+                statusCode: StatusCodes.Status502BadGateway),
+        };
     }
 
     /// <summary>Downloads the incident detail as JSON (default) or CSV timeline.</summary>

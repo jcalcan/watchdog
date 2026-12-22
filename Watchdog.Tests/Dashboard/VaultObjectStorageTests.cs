@@ -236,4 +236,128 @@ public class VaultObjectStorageTests
             Endpoint = "https://acct.r2.cloudflarestorage.com", Region = "auto",
         }.Validate();
     }
+
+    private static Guid SeedOwner(WatchdogDbContext db, Guid household)
+    {
+        var user = Guid.NewGuid();
+        db.Users.Add(new User
+        {
+            Id = user, Email = $"owner-{user:N}@example.com", CreatedAt = T0,
+        });
+        db.HouseholdMembers.Add(new HouseholdMember
+        {
+            Id = Guid.NewGuid(), HouseholdId = household, UserId = user,
+            Role = HouseholdRole.Owner, CreatedAt = T0,
+        });
+        db.SaveChanges();
+        return user;
+    }
+
+    [Fact]
+    public async Task Purge_deletes_all_media_preserving_account_devices_alerts()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var seed = SeedHousehold(db);
+        var owner = SeedOwner(db, seed.Household);
+        var other = SeedHousehold(db);
+        var fake = new FakeObjectStore();
+        // >100 rows proves bounded batching; mix DB bytea, object, pending.
+        for (var i = 0; i < 205; i++)
+        {
+            var row = ReadyRow(seed, new byte[] { 1, 2, 3 });
+            row.GroupId = Guid.NewGuid(); // unique (group, device, kind)
+            db.IncidentMedia.Add(row);
+        }
+        var key = "vault/test/purge-clip.mp4";
+        fake.Objects[key] = new byte[] { 4, 5 };
+        var objectRow = ReadyRow(seed, new byte[] { 4, 5 },
+            backend: "s3", objectKey: key);
+        objectRow.GroupId = Guid.NewGuid();
+        db.IncidentMedia.Add(objectRow);
+        var pending = ReadyRow(seed, Array.Empty<byte>());
+        pending.Status = IncidentMediaStatus.Pending;
+        pending.Data = null;
+        pending.GroupId = Guid.NewGuid();
+        db.IncidentMedia.Add(pending);
+        var otherRow = ReadyRow(other, new byte[] { 9 });
+        db.IncidentMedia.Add(otherRow);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var store = new EfIncidentMediaStore(
+            db, new IncidentMediaOptions(), fake, new VaultObjectStorageOptions());
+
+        // Wrong confirmation and non-owner delete nothing.
+        Assert.Equal(VaultMediaPurgeOutcome.InvalidConfirmation,
+            (await store.PurgeAllForHouseholdAsync(
+                owner, seed.Household, "delete media", T0)).Outcome);
+        Assert.Equal(VaultMediaPurgeOutcome.NotOwner,
+            (await store.PurgeAllForHouseholdAsync(
+                Guid.NewGuid(), seed.Household, "DELETE MEDIA", T0)).Outcome);
+        Assert.Equal(205, await db.IncidentMedia.CountAsync(
+            m => m.HouseholdId == seed.Household && m.Data != null));
+
+        var result = await store.PurgeAllForHouseholdAsync(
+            owner, seed.Household, "DELETE MEDIA", T0);
+        Assert.Equal(VaultMediaPurgeOutcome.Purged, result.Outcome);
+        Assert.Equal(207, result.PurgedCount);
+        Assert.Equal(0, result.FailedCount);
+        Assert.Empty(fake.Objects);
+        db.ChangeTracker.Clear();
+        Assert.Equal(207, await db.IncidentMedia.CountAsync(m =>
+            m.HouseholdId == seed.Household
+            && m.Status == IncidentMediaStatus.Unavailable
+            && m.UnavailableReason == "retention_expired"
+            && m.Data == null && m.ObjectKey == null));
+        // Preserved: household, owner, device, alert/timeline; other household intact.
+        Assert.Equal(1, await db.Households.CountAsync(h => h.Id == seed.Household));
+        Assert.Equal(1, await db.Devices.CountAsync(d => d.HouseholdId == seed.Household));
+        Assert.Equal(1, await db.Alerts.CountAsync(a => a.HouseholdId == seed.Household));
+        var untouched = await db.IncidentMedia.AsNoTracking()
+            .SingleAsync(m => m.Id == otherRow.Id);
+        Assert.Equal(IncidentMediaStatus.Ready, untouched.Status);
+        Assert.NotNull(untouched.Data);
+        // Idempotent re-run.
+        Assert.Equal(207, (await store.PurgeAllForHouseholdAsync(
+            owner, seed.Household, "DELETE MEDIA", T0)).PurgedCount);
+    }
+
+    [Fact]
+    public async Task Purge_partial_object_failure_keeps_row_ready_for_retry()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var seed = SeedHousehold(db);
+        var owner = SeedOwner(db, seed.Household);
+        var fake = new FakeObjectStore { FailDelete = true };
+        var key = "vault/test/stuck.mp4";
+        fake.Objects[key] = new byte[] { 1 };
+        var objectRow = ReadyRow(seed, new byte[] { 1 },
+            backend: "s3", objectKey: key);
+        db.IncidentMedia.Add(objectRow);
+        var dbRow = ReadyRow(seed, new byte[] { 2 });
+        dbRow.GroupId = Guid.NewGuid();
+        db.IncidentMedia.Add(dbRow);
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var store = new EfIncidentMediaStore(
+            db, new IncidentMediaOptions(), fake, new VaultObjectStorageOptions());
+        var result = await store.PurgeAllForHouseholdAsync(
+            owner, seed.Household, "DELETE MEDIA", T0);
+        Assert.Equal(VaultMediaPurgeOutcome.PartialFailure, result.Outcome);
+        Assert.Equal(1, result.PurgedCount);
+        Assert.Equal(1, result.FailedCount);
+        db.ChangeTracker.Clear();
+        Assert.Equal(IncidentMediaStatus.Ready, (await db.IncidentMedia
+            .AsNoTracking().SingleAsync(m => m.Id == objectRow.Id)).Status);
+        Assert.True(fake.Objects.ContainsKey(key));
+
+        fake.FailDelete = false;
+        Assert.Equal(VaultMediaPurgeOutcome.Purged,
+            (await store.PurgeAllForHouseholdAsync(
+                owner, seed.Household, "DELETE MEDIA", T0)).Outcome);
+        Assert.Empty(fake.Objects);
+    }
 }

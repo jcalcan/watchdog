@@ -450,6 +450,90 @@ public sealed class EfIncidentMediaStore : IIncidentMediaStore
         }
     }
 
+
+    public async Task<VaultMediaPurgeResult> PurgeAllForHouseholdAsync(
+        Guid userId, Guid householdId, string? confirmation,
+        DateTimeOffset now, CancellationToken cancellationToken = default)
+    {
+        if (!string.Equals(confirmation, "DELETE MEDIA", StringComparison.Ordinal))
+        {
+            return new VaultMediaPurgeResult(
+                VaultMediaPurgeOutcome.InvalidConfirmation, 0, 0);
+        }
+        var isOwner = await _db.HouseholdMembers.AsNoTracking().AnyAsync(
+            m => m.UserId == userId && m.HouseholdId == householdId
+                 && m.Role == HouseholdRole.Owner,
+            cancellationToken);
+        if (!isOwner)
+        {
+            return new VaultMediaPurgeResult(VaultMediaPurgeOutcome.NotOwner, 0, 0);
+        }
+
+        // Bounded batches, metadata only (never Data). Snapshot the row IDs
+        // existing at purge start so media created during the purge (new
+        // incidents) is not swept up; IDs are small even for large Vaults.
+        // Object deletes happen before the DB update per batch: a failed
+        // object delete leaves that row Ready for an honest retry, while
+        // DB bytea rows always clear in the same ExecuteUpdate.
+        var ids = await _db.IncidentMedia.AsNoTracking()
+            .Where(m => m.HouseholdId == householdId)
+            .OrderBy(m => m.Id)
+            .Select(m => m.Id)
+            .ToListAsync(cancellationToken);
+        const int batchSize = 100;
+        var purged = 0;
+        var failed = 0;
+        foreach (var batchIds in ids.Chunk(batchSize))
+        {
+            var batch = await _db.IncidentMedia.AsNoTracking()
+                .Where(m => batchIds.Contains(m.Id))
+                .Select(m => new { m.Id, m.ObjectKey })
+                .ToListAsync(cancellationToken);
+            var cleared = new List<Guid>();
+            foreach (var row in batch)
+            {
+                if (!string.IsNullOrWhiteSpace(row.ObjectKey))
+                {
+                    if (!_objects.IsConfigured)
+                    {
+                        failed++;
+                        continue;
+                    }
+                    try
+                    {
+                        await _objects.DeleteAsync(row.ObjectKey, cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        failed++;
+                        continue;
+                    }
+                }
+                cleared.Add(row.Id);
+            }
+            if (cleared.Count > 0)
+            {
+                purged += await _db.IncidentMedia
+                    .Where(m => cleared.Contains(m.Id)
+                                && m.HouseholdId == householdId)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(m => m.Data, (byte[]?)null)
+                        .SetProperty(m => m.ObjectKey, (string?)null)
+                        .SetProperty(m => m.StorageBackend, "database")
+                        .SetProperty(m => m.Status, IncidentMediaStatus.Unavailable)
+                        .SetProperty(m => m.UnavailableReason, "retention_expired")
+                        .SetProperty(m => m.UpdatedAt, now),
+                        cancellationToken);
+                DetachTracked(cleared);
+            }
+        }
+        return new VaultMediaPurgeResult(
+            failed == 0
+                ? VaultMediaPurgeOutcome.Purged
+                : VaultMediaPurgeOutcome.PartialFailure,
+            purged, failed);
+    }
+
     private sealed record ExpiredRow(Guid Id, string? ObjectKey, DateTimeOffset? ExpiresAt);
 
     /// <summary>
