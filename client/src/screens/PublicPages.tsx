@@ -120,6 +120,7 @@ export function PrivacyPage() {
         <li>Device health samples we poll, such as battery level, signal strength category, and online state.</li>
         <li>Incident snapshots and clips fetched from Ring for camera and doorbell incidents, stored for the Incident Vault.</li>
         <li>Web push subscription data from your browser if you enable phone alerts, and your notification preferences, quiet hours, mutes, and snoozes.</li>
+        <li>During the invite-only beta, the email an invite was issued to and whether it was redeemed, plus any feedback you send in the app with your account email so we can follow up. Invite codes are stored only as hashes. Feedback is included in your data export and deleted with your account.</li>
         <li>Basic server logs for security and debugging. Logs do not include Ring tokens, sign-in codes, or full webhook payloads.</li>
       </ul>
       <h2>How we use it</h2>

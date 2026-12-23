@@ -212,6 +212,7 @@ async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
 export async function requestMagicLink(
   email: string,
   returnPath?: string,
+  inviteCode?: string,
 ): Promise<void> {
   // returnPath (e.g. "/ring/link?nonce=…&time=…") is bound to the magic-link
   // token server-side and re-sanitized there, so the pending Ring link resumes
@@ -219,7 +220,7 @@ export async function requestMagicLink(
   await request("/auth/request-link", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(returnPath ? { email, returnPath } : { email }),
+    body: JSON.stringify({ email, returnPath, inviteCode }),
   });
   // Intentionally ignore the response body/status detail: the UX is neutral.
 }
@@ -887,4 +888,96 @@ export async function purgeAllVaultMedia(
     throw new Error(`Deleting Vault media failed: ${response.status}`);
   }
   return (await response.json()) as { purgedCount: number; message: string };
+}
+
+// --- Beta invites and feedback ---------------------------------------------
+
+export interface BetaStatus {
+  isAdmin: boolean;
+  inviteOnly: boolean;
+  maxInvites: number;
+}
+
+export function fetchBetaStatus(signal?: AbortSignal): Promise<BetaStatus> {
+  return getJson<BetaStatus>("/api/beta/status", signal);
+}
+
+export type FeedbackCategory = "bug" | "confusing" | "missing" | "praise" | "other";
+
+export async function submitFeedback(
+  rating: number,
+  category: FeedbackCategory,
+  message: string,
+): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/beta/feedback", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify({ rating, category, message }),
+  });
+  if (!response.ok) throw new Error(`Feedback failed: ${response.status}`);
+}
+
+export interface BetaInvite {
+  id: string;
+  email: string;
+  status: "pending" | "redeemed" | "revoked" | "expired";
+  createdAt: string;
+  expiresAt: string;
+  redeemedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface BetaInviteList {
+  maxInvites: number;
+  slotsUsed: number;
+  invites: BetaInvite[];
+}
+
+export function fetchBetaInvites(signal?: AbortSignal): Promise<BetaInviteList> {
+  return getJson<BetaInviteList>("/api/beta/admin/invites", signal);
+}
+
+export interface CreatedBetaInvite {
+  id: string;
+  email: string;
+  expiresAt: string;
+  invitePath: string;
+  inviteCode: string;
+}
+
+export async function createBetaInvite(email: string): Promise<CreatedBetaInvite> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request("/api/beta/admin/invites", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+    body: JSON.stringify({ email }),
+  });
+  if (!response.ok) {
+    const problem = (await response.json().catch(() => null)) as { detail?: string } | null;
+    throw new Error(problem?.detail ?? `Create invite failed: ${response.status}`);
+  }
+  return (await response.json()) as CreatedBetaInvite;
+}
+
+export async function revokeBetaInvite(id: string): Promise<void> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request(`/api/beta/admin/invites/${encodeURIComponent(id)}/revoke`, {
+    method: "POST",
+    headers: { "X-CSRF-Token": csrf },
+  });
+  if (!response.ok) throw new Error(`Revoke invite failed: ${response.status}`);
+}
+
+export interface BetaFeedbackItem {
+  id: string;
+  email: string;
+  rating: number;
+  category: string;
+  message: string;
+  createdAt: string;
+}
+
+export function fetchBetaFeedback(signal?: AbortSignal): Promise<BetaFeedbackItem[]> {
+  return getJson<BetaFeedbackItem[]>("/api/beta/admin/feedback", signal);
 }

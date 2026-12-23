@@ -26,8 +26,16 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
     public FakeClock Clock { get; } = new(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
     public CapturingEmailSender Email { get; } = new();
 
-    public IdentityTestFactory()
+    private readonly bool _betaInviteOnly;
+    private readonly string? _betaAdminEmails;
+    private readonly int _betaMaxInvites;
+
+    public IdentityTestFactory(
+        bool betaInviteOnly = false, string? betaAdminEmails = null, int betaMaxInvites = 9)
     {
+        _betaInviteOnly = betaInviteOnly;
+        _betaAdminEmails = betaAdminEmails;
+        _betaMaxInvites = betaMaxInvites;
         _connection = new SqliteConnection("DataSource=:memory:");
         _connection.Open();
     }
@@ -35,6 +43,14 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
+        // Resolve the API content root explicitly so the factory also works
+        // when the test assembly runs outside the solution tree (in-process
+        // harness), where WebApplicationFactory cannot find the solution.
+        var contentRoot = FindApiContentRoot();
+        if (contentRoot is not null)
+        {
+            builder.UseContentRoot(contentRoot);
+        }
         builder.UseSetting("DATABASE_URL", "postgres://unused/replaced-by-sqlite");
         builder.UseSetting("TOKEN_ENCRYPTION_KEY", TestTokenKey);
         builder.UseSetting("RING_HMAC_SIGNATURE_KEY", "test-webhook-secret-value");
@@ -42,6 +58,12 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
         builder.UseSetting("Webhook:RunOutboxProcessor", "false");
         builder.UseSetting("Notifications:RunDispatcher", "false");
         builder.UseSetting("Vault:RunMediaFetcher", "false");
+        builder.UseSetting("BETA_INVITE_ONLY", _betaInviteOnly ? "true" : "false");
+        if (_betaAdminEmails is not null)
+        {
+            builder.UseSetting("BETA_ADMIN_EMAILS", _betaAdminEmails);
+        }
+        builder.UseSetting("BETA_MAX_INVITES", _betaMaxInvites.ToString());
 
         builder.ConfigureTestServices(services =>
         {
@@ -60,6 +82,20 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
             var db = scope.ServiceProvider.GetRequiredService<WatchdogDbContext>();
             db.Database.EnsureCreated();
         });
+    }
+
+    private static string? FindApiContentRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var direct = Path.Combine(dir.FullName, "Watchdog.Api");
+            if (Directory.Exists(direct)) return direct;
+            var nested = Path.Combine(dir.FullName, "watchdog", "Watchdog.Api");
+            if (Directory.Exists(nested)) return nested;
+            dir = dir.Parent;
+        }
+        return null;
     }
 
     public async Task<T> WithDbAsync<T>(Func<WatchdogDbContext, Task<T>> action)

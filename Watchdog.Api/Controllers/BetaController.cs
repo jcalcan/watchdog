@@ -1,6 +1,5 @@
 using System.Text;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.RateLimiting;
 using Watchdog.Api.Auth;
 using Watchdog.Core.Abstractions;
 using Watchdog.Core.Beta;
@@ -22,7 +21,6 @@ namespace Watchdog.Api.Controllers;
 [ApiController]
 [Route("api/beta")]
 [RequireSession]
-[EnableRateLimiting("auth")]
 public sealed class BetaController : ControllerBase
 {
     private readonly BetaService _beta;

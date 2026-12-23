@@ -12,6 +12,8 @@ import HomeDashboard, { type DashboardTab } from './components/HomeDashboard'
 import AppShell from './components/AppShell'
 import Footer from './components/Footer'
 import SignIn from './screens/SignIn'
+import BetaInvite from './screens/BetaInvite'
+import BetaPanel from './components/BetaPanel'
 import LinkScreen from './screens/LinkScreen'
 import RingLinkCallback from './screens/RingLinkCallback'
 import { LandingPage, PrivacyPage, SupportPage, TermsPage } from './screens/PublicPages'
@@ -165,6 +167,7 @@ function App() {
   if (path === '/privacy') return <PrivacyPage />
   if (path === '/terms') return <TermsPage />
   if (path === '/support') return <SupportPage />
+  if (path === '/beta') return <BetaInvite />
 
   if (auth.status === 'checking') {
     return (
@@ -286,6 +289,7 @@ function App() {
             devices={devices ?? []}
             onSessionExpired={handleSessionExpired}
           />
+          <BetaPanel onSessionExpired={handleSessionExpired} />
           <section className="wd-card" aria-label="Account">
             <div className="wd-card-head">
               <h2>Account</h2>

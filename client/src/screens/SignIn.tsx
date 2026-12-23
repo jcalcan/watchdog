@@ -20,6 +20,8 @@ interface SignInProps {
    * device.
    */
   returnPath?: string | null
+  /** Beta invite code from an invite link, bound to the invited email. */
+  inviteCode?: string | null
 }
 
 type Status = 'idle' | 'loading' | 'sent' | 'error'
@@ -34,7 +36,7 @@ type CodeStatus = 'idle' | 'verifying' | 'invalid' | 'error'
  * opens the system browser, where the session does not transfer back to the
  * home-screen app. Typing the code here signs in inside the app itself.
  */
-export function SignIn({ sessionExpiredMessage, returnPath }: SignInProps) {
+export function SignIn({ sessionExpiredMessage, returnPath, inviteCode }: SignInProps) {
   const [email, setEmail] = useState('')
   const [status, setStatus] = useState<Status>('idle')
   const [code, setCode] = useState('')
@@ -44,7 +46,7 @@ export function SignIn({ sessionExpiredMessage, returnPath }: SignInProps) {
     event.preventDefault()
     setStatus('loading')
     try {
-      await requestMagicLink(email, returnPath ?? undefined)
+      await requestMagicLink(email, returnPath ?? undefined, inviteCode ?? undefined)
       // Neutral outcome: we never branch on whether the account exists.
       setStatus('sent')
     } catch {
@@ -72,7 +74,7 @@ export function SignIn({ sessionExpiredMessage, returnPath }: SignInProps) {
       <main className="wd-auth-main">
         <section className="wd-card wd-auth-card" aria-label="Sign in">
           <div className="wd-card-head">
-            <h2>{returnPath?.startsWith('/ring/link') ? 'One step left' : 'Sign in to Watchdog'}</h2>
+            <h2>{inviteCode ? 'Join the Watchdog beta' : returnPath?.startsWith('/ring/link') ? 'One step left' : 'Sign in to Watchdog'}</h2>
           </div>
           {returnPath?.startsWith('/ring/link') ? (
             <p className="wd-state-sub">
@@ -83,6 +85,13 @@ export function SignIn({ sessionExpiredMessage, returnPath }: SignInProps) {
             </p>
           ) : null}
 
+          {inviteCode ? (
+            <p className="wd-state-sub">
+              Use the exact email this invite was sent to. We email a sign-in
+              code, no password. After signing in, the setup checklist walks
+              you through connecting Ring and choosing which devices to share.
+            </p>
+          ) : null}
           {sessionExpiredMessage ? (
             <p className="wd-state wd-state-error" role="status">
               {sessionExpiredMessage}
