@@ -360,7 +360,7 @@ public class RingApiClientContractTests
     [Fact]
     public async Task LA4_discovery_parses_jsonapi_and_derives_power_type()
     {
-        // Device 1 has a battery capability (battery), device 2 does not (line-powered).
+        // Device 1 proves battery; device 2 battery_status null proves nothing (Unknown).
         const string body = """
         {
           "data": [
@@ -384,14 +384,14 @@ public class RingApiClientContractTests
         Assert.Equal($"{Api}/v1/devices?include=status,capabilities", req.RequestUri!.ToString());
         Assert.Equal(2, devices.Count);
         Assert.Equal(PowerType.Battery, devices.Single(d => d.RingDeviceId == "dev-1").PowerType);
-        Assert.Equal(PowerType.LinePowered, devices.Single(d => d.RingDeviceId == "dev-2").PowerType);
+        Assert.Equal(PowerType.Unknown, devices.Single(d => d.RingDeviceId == "dev-2").PowerType);
         Assert.All(devices, d => Assert.Null(d.Kind)); // no documented kind field (OH#19)
     }
 
     [Fact]
     public async Task D1_discovery_maps_camera_doorbell_contact_and_missing_battery()
     {
-        // doorbell (battery), camera (line-powered), contact sensor (battery),
+        // doorbell (battery), camera (battery_status null => Unknown, not line), contact (battery),
         // and a device whose capabilities are missing entirely (power Unknown).
         const string body = """
         {
@@ -419,7 +419,7 @@ public class RingApiClientContractTests
 
         Assert.Equal(4, devices.Count);
         Assert.Equal(PowerType.Battery, devices.Single(d => d.RingDeviceId == "doorbell-1").PowerType);
-        Assert.Equal(PowerType.LinePowered, devices.Single(d => d.RingDeviceId == "camera-1").PowerType);
+        Assert.Equal(PowerType.Unknown, devices.Single(d => d.RingDeviceId == "camera-1").PowerType);
         Assert.Equal(PowerType.Battery, devices.Single(d => d.RingDeviceId == "contact-1").PowerType);
         // No capabilities relationship at all -> power type cannot be derived -> Unknown.
         Assert.Equal(PowerType.Unknown, devices.Single(d => d.RingDeviceId == "nocaps-1").PowerType);
@@ -497,6 +497,56 @@ public class RingApiClientContractTests
 
         var health = await client.GetDeviceHealthAsync("at-123", "dev-1");
         Assert.Equal(73, health.BatteryPercent);
+    }
+
+
+    [Fact]
+    public async Task Discovery_status_percentage_proves_battery_and_255_proves_line()
+    {
+        const string body = """
+        {
+          "data": [
+            {"id":"doorbell-1","attributes":{"name":"Front Door"},
+             "relationships":{"capabilities":{"data":{"type":"device-capabilities","id":"cap-db"}},
+                              "status":{"data":{"type":"device-status","id":"st-db"}}}},
+            {"id":"cam-1","attributes":{"name":"Indoor cam"},
+             "relationships":{"status":{"data":{"type":"device-status","id":"st-cam"}}}},
+            {"id":"cam-2","attributes":{"name":"Explicit line"},
+             "relationships":{"capabilities":{"data":{"type":"device-capabilities","id":"cap-line"}}}}
+          ],
+          "included": [
+            {"type":"device-capabilities","id":"cap-db","attributes":{"battery_status":null}},
+            {"type":"device-status","id":"st-db","attributes":{"online":true,"battery_status":{"percentage":91},"signal_strength":{"rssi":-32}}},
+            {"type":"device-status","id":"st-cam","attributes":{"online":true,"battery_status":{"percentage":255}}},
+            {"type":"device-capabilities","id":"cap-line","attributes":{"battery_status":{"supported":false}}}
+          ]
+        }
+        """;
+        var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK, body, null));
+        var devices = await Build(handler).DiscoverDevicesAsync("at-123");
+        Assert.Equal(PowerType.Battery, devices.Single(d => d.RingDeviceId == "doorbell-1").PowerType);
+        Assert.Equal(PowerType.LinePowered, devices.Single(d => d.RingDeviceId == "cam-1").PowerType);
+        Assert.Equal(PowerType.LinePowered, devices.Single(d => d.RingDeviceId == "cam-2").PowerType);
+    }
+
+    [Fact]
+    public async Task Status_parses_battery_and_signal_variants()
+    {
+        var cases = new (string Body, int? Battery, string Signal, PowerType Power)[]
+        {
+            ("""{"data":{"attributes":{"online":true,"battery_status":{"percentage":"88"},"signal_strength":"good"}}}""", 88, "good", PowerType.Battery),
+            ("""{"data":{"attributes":{"online":true,"battery_status":{"level":77},"signal_strength":{"value":"fair"}}}}""", 77, "fair", PowerType.Battery),
+            ("""{"data":{"attributes":{"online":true,"battery_status":{"percentage":255},"signal_strength":{"rssi":-32}}}}""", null, "-32 dBm", PowerType.LinePowered),
+            ("""{"data":{"attributes":{"online":true,"signal_strength":-45}}}""", null, "-45 dBm", PowerType.Unknown),
+        };
+        foreach (var (body, battery, signal, power) in cases)
+        {
+            var handler = new FakeHttpMessageHandler(_ => (HttpStatusCode.OK, body, null));
+            var health = await Build(handler).GetDeviceHealthAsync("at-123", "dev-1");
+            Assert.Equal(battery, health.BatteryPercent);
+            Assert.Equal(signal, health.SignalStrength);
+            Assert.Equal(power, health.PowerType);
+        }
     }
 
     [Fact]

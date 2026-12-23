@@ -59,6 +59,26 @@ public class HealthPollingServiceTests
     }
 
     [Fact]
+    public async Task Poll_corrects_stale_line_powered_label_when_battery_reported()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-23T00:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        // Stale row: doorbell mislabeled line-powered before sharing.
+        ring.Devices = new() { new("dev-door", "Front Door", "doorbell", PowerType.LinePowered) };
+        ring.HealthByDevice["dev-door"] = new RingDeviceHealthDto(
+            true, 91, "-32 dBm", clock.UtcNow, PowerType.Battery);
+        var (poller, _) = await SetupAsync(db, clock, ring);
+
+        await poller.RunPollCycleAsync();
+
+        Assert.Equal(PowerType.Battery, db.Devices.Single().PowerType);
+        Assert.Equal(91, db.HealthSamples.Single().BatteryPercent);
+        Assert.Equal("-32 dBm", db.HealthSamples.Single().SignalStrength);
+    }
+
+    [Fact]
     public async Task Absent_battery_is_null()
     {
         var (connection, db) = SqliteDbContextFactory.Create();

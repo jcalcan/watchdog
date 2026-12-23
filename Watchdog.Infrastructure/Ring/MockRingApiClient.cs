@@ -90,6 +90,6 @@ public sealed class MockRingApiClient : IRingApiClient
         var isBattery = ringDeviceId.EndsWith("1", StringComparison.Ordinal)
             || ringDeviceId.EndsWith("3", StringComparison.Ordinal);
         int? battery = isBattery ? 80 + (ringDeviceId.Length % 20) : null;
-        return Task.FromResult(new RingDeviceHealthDto(OnlineState: true, BatteryPercent: battery));
+        return Task.FromResult(new RingDeviceHealthDto(OnlineState: true, BatteryPercent: battery, PowerType: isBattery ? PowerType.Battery : PowerType.LinePowered));
     }
 }

@@ -12,12 +12,15 @@ import {
 import {
   fetchDeviceHistory,
   isSessionExpired,
+  PowerType,
   type DeviceHistory,
+  type PowerType as PowerTypeValue,
 } from '../api/watchdog'
 
 interface DeviceHealthChartProps {
   deviceId: string
   deviceName: string
+  powerType?: PowerTypeValue
   /** Called when a data call returns 401 so the app can route to sign-in. */
   onSessionExpired: () => void
 }
@@ -110,6 +113,7 @@ function toSignalRows(history: DeviceHistory): SignalRow[] {
 export function DeviceHealthChart({
   deviceId,
   deviceName,
+  powerType,
   onSessionExpired,
 }: DeviceHealthChartProps) {
   const [history, setHistory] = useState<DeviceHistory | null>(null)
@@ -215,7 +219,9 @@ export function DeviceHealthChart({
 
       {!showBattery ? (
         <p className="wd-status wd-chart-note">
-          This device is line-powered and reports no battery level.
+          {powerType === PowerType.LinePowered
+            ? 'This device is line-powered and reports no battery level.'
+            : 'Battery level not reported yet.'}
         </p>
       ) : null}
 

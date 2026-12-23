@@ -237,6 +237,7 @@ function App() {
                 <DeviceHealthChart
                   deviceId={selectedDevice.id}
                   deviceName={selectedDevice.name}
+                  powerType={selectedDevice.powerType}
                   onSessionExpired={handleSessionExpired}
                 />
               ) : (

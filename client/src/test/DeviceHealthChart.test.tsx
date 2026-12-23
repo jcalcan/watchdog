@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import DeviceHealthChart from '../components/DeviceHealthChart'
-import type { DeviceHistory } from '../api/watchdog'
+import { PowerType, type DeviceHistory } from '../api/watchdog'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -24,12 +24,27 @@ describe('DeviceHealthChart signal + battery honesty', () => {
     globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(history)) as unknown as typeof fetch
 
     render(
-      <DeviceHealthChart deviceId="d1" deviceName="Driveway" onSessionExpired={() => {}} />,
+      <DeviceHealthChart deviceId="d1" deviceName="Driveway" powerType={PowerType.LinePowered} onSessionExpired={() => {}} />,
     )
 
     expect(
       await screen.findByText(/line-powered and reports no battery/i),
     ).toBeInTheDocument()
+  })
+
+
+  it('does not call an unknown-power device line-powered', async () => {
+    const history: DeviceHistory = {
+      battery: [],
+      online: [{ sampledAt: '2026-12-20T00:00:00Z', online: true }],
+      signal: [],
+    }
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(history)) as unknown as typeof fetch
+    render(
+      <DeviceHealthChart deviceId="d1" deviceName="Front Door" powerType={PowerType.Unknown} onSessionExpired={() => {}} />,
+    )
+    expect(await screen.findByText(/battery level not reported yet/i)).toBeInTheDocument()
+    expect(screen.queryByText(/line-powered/i)).not.toBeInTheDocument()
   })
 
   it('renders signal as labeled categorical text, not a numeric value', async () => {

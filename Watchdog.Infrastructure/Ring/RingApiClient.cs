@@ -198,8 +198,12 @@ public sealed class RingApiClient : IRingApiClient
     }
 
     // Ring cite: device_discovery.md, capabilities.md — GET {api}/v1/devices?include=
-    // status,capabilities, Bearer, JSON:API. id opaque, attributes.name; included
-    // device-status.online, device-capabilities.battery_status (present => battery).
+    // status,capabilities, Bearer, JSON:API. id opaque, attributes.name.
+    // Power is proven only by explicit battery evidence: supported=true or a
+    // real percentage => Battery; supported=false or the 255 sentinel =>
+    // LinePowered. Absent/null battery_status is absence of evidence, NOT
+    // proof of line power (a newly shared Battery Doorbell was mislabeled
+    // line-powered that way), so it stays Unknown until Ring reports more.
     public async Task<IReadOnlyList<RingDeviceDto>> DiscoverDevicesAsync(
         string accessToken, CancellationToken cancellationToken = default)
     {
@@ -211,19 +215,16 @@ public sealed class RingApiClient : IRingApiClient
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
         var root = doc.RootElement;
 
-        // Map included device-capabilities by id for power-type derivation.
-        var batteryByCapId = new HashSet<string>(StringComparer.Ordinal);
+        // Included capabilities/status by id, for power derivation from either.
+        var includedById = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         if (root.TryGetProperty("included", out var included) && included.ValueKind == JsonValueKind.Array)
         {
             foreach (var inc in included.EnumerateArray())
             {
-                if (inc.TryGetProperty("type", out var t) && t.GetString() == "device-capabilities"
-                    && inc.TryGetProperty("attributes", out var attrs)
-                    && attrs.TryGetProperty("battery_status", out var bs)
-                    && bs.ValueKind != JsonValueKind.Null
-                    && inc.TryGetProperty("id", out var cid))
+                if (inc.TryGetProperty("id", out var cid) && cid.ValueKind == JsonValueKind.String
+                    && inc.TryGetProperty("attributes", out var attrs))
                 {
-                    batteryByCapId.Add(cid.GetString()!);
+                    includedById[cid.GetString()!] = attrs.Clone();
                 }
             }
         }
@@ -237,17 +238,23 @@ public sealed class RingApiClient : IRingApiClient
                 var name = d.TryGetProperty("attributes", out var da) && da.TryGetProperty("name", out var n)
                     ? n.GetString() ?? string.Empty : string.Empty;
 
-                // Derive power type from capabilities.battery_status presence.
-                // Default Unknown (do NOT infer device type from capability keys).
                 var power = Watchdog.Core.Domain.PowerType.Unknown;
-                if (d.TryGetProperty("relationships", out var rel)
-                    && rel.TryGetProperty("capabilities", out var caps)
-                    && caps.TryGetProperty("data", out var capData)
-                    && capData.TryGetProperty("id", out var capId))
+                // Device attributes themselves may carry battery_status.
+                if (d.TryGetProperty("attributes", out var dattrs))
+                    power = PowerFromAttributes(dattrs);
+                // Then linked capabilities, then linked status (status wins:
+                // a live percentage/sentinel is stronger than capability flags).
+                foreach (var relName in new[] { "capabilities", "status" })
                 {
-                    power = batteryByCapId.Contains(capId.GetString()!)
-                        ? Watchdog.Core.Domain.PowerType.Battery
-                        : Watchdog.Core.Domain.PowerType.LinePowered;
+                    foreach (var relId in RelationshipIds(d, relName))
+                    {
+                        if (includedById.TryGetValue(relId, out var attrs))
+                        {
+                            var derived = PowerFromAttributes(attrs);
+                            if (derived != Watchdog.Core.Domain.PowerType.Unknown)
+                                power = derived;
+                        }
+                    }
                 }
 
                 // TODO(ring-docs): there is no documented device "kind" field
@@ -256,6 +263,98 @@ public sealed class RingApiClient : IRingApiClient
             }
         }
         return devices;
+    }
+
+    private static IEnumerable<string> RelationshipIds(JsonElement device, string name)
+    {
+        if (!device.TryGetProperty("relationships", out var rel)
+            || !rel.TryGetProperty(name, out var node)
+            || !node.TryGetProperty("data", out var data))
+            yield break;
+        if (data.ValueKind == JsonValueKind.Object
+            && data.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
+            yield return id.GetString()!;
+        else if (data.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in data.EnumerateArray())
+                if (item.TryGetProperty("id", out var iid) && iid.ValueKind == JsonValueKind.String)
+                    yield return iid.GetString()!;
+        }
+    }
+
+    private static Watchdog.Core.Domain.PowerType PowerFromAttributes(JsonElement attrs)
+    {
+        if (!attrs.TryGetProperty("battery_status", out var bs)
+            || bs.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return Watchdog.Core.Domain.PowerType.Unknown;
+        var (percent, proven) = ParseBatteryStatus(bs);
+        if (percent is not null) return Watchdog.Core.Domain.PowerType.Battery;
+        return proven;
+    }
+
+    /// <summary>
+    /// Parses battery_status shape variants: object with percentage/level/value
+    /// (number or numeric string) and/or supported flag, or a bare number.
+    /// Returns the real percentage (null for 255/absent) plus the power type
+    /// the evidence proves (Unknown when it proves nothing).
+    /// </summary>
+    private static (int? Percent, Watchdog.Core.Domain.PowerType Proven) ParseBatteryStatus(JsonElement bs)
+    {
+        int? raw = null;
+        bool? supported = null;
+        if (bs.ValueKind == JsonValueKind.Number && bs.TryGetInt32(out var bare))
+        {
+            raw = bare;
+        }
+        else if (bs.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var field in new[] { "percentage", "level", "value", "percent" })
+            {
+                if (!bs.TryGetProperty(field, out var v)) continue;
+                if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var num)) raw = num;
+                else if (v.ValueKind == JsonValueKind.String
+                    && int.TryParse(v.GetString(), out var parsed)) raw = parsed;
+                if (raw is not null) break;
+            }
+            if (bs.TryGetProperty("supported", out var sup)
+                && sup.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                supported = sup.GetBoolean();
+        }
+
+        if (raw == 255) return (null, Watchdog.Core.Domain.PowerType.LinePowered);
+        if (raw is >= 0 and <= 100) return (raw, Watchdog.Core.Domain.PowerType.Battery);
+        if (supported == true) return (null, Watchdog.Core.Domain.PowerType.Battery);
+        if (supported == false) return (null, Watchdog.Core.Domain.PowerType.LinePowered);
+        return (null, Watchdog.Core.Domain.PowerType.Unknown);
+    }
+
+    /// <summary>
+    /// signal_strength variants: qualitative string, bare RSSI number, or an
+    /// object carrying value/category/rssi. Kept as text; never invented.
+    /// </summary>
+    private static string? ParseSignal(JsonElement attrs)
+    {
+        if (!attrs.TryGetProperty("signal_strength", out var ss)
+            || ss.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return null;
+        if (ss.ValueKind == JsonValueKind.String) return ss.GetString();
+        if (ss.ValueKind == JsonValueKind.Number && ss.TryGetInt32(out var rssi))
+            return $"{rssi} dBm";
+        if (ss.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var field in new[] { "value", "category", "label" })
+            {
+                if (!ss.TryGetProperty(field, out var v)) continue;
+                if (v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()))
+                    return v.GetString();
+                if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var num))
+                    return $"{num} dBm";
+            }
+            if (ss.TryGetProperty("rssi", out var r) && r.ValueKind == JsonValueKind.Number
+                && r.TryGetInt32(out var rssiValue))
+                return $"{rssiValue} dBm";
+        }
+        return null;
     }
 
     // Ring cite: device_discovery/status.md — GET {api}/v1/devices/{id}/status,
@@ -274,21 +373,11 @@ public sealed class RingApiClient : IRingApiClient
         var online = attrs.TryGetProperty("online", out var o) && o.GetBoolean();
 
         int? battery = null;
-        if (attrs.TryGetProperty("battery_status", out var bs) && bs.ValueKind == JsonValueKind.Object
-            && bs.TryGetProperty("percentage", out var pct) && pct.ValueKind == JsonValueKind.Number)
-        {
-            var value = pct.GetInt32();
-            // 255 is the 0xFF sentinel on line-powered devices; store null, never 255.
-            battery = value == 255 ? null : value;
-        }
+        var power = Watchdog.Core.Domain.PowerType.Unknown;
+        if (attrs.TryGetProperty("battery_status", out var bs))
+            (battery, power) = ParseBatteryStatus(bs);
 
-        // signal_strength.value is a qualitative string (e.g. "good"); keep as text.
-        string? signal = null;
-        if (attrs.TryGetProperty("signal_strength", out var ss) && ss.ValueKind == JsonValueKind.Object
-            && ss.TryGetProperty("value", out var sv) && sv.ValueKind == JsonValueKind.String)
-        {
-            signal = sv.GetString();
-        }
+        var signal = ParseSignal(attrs);
 
         // reported_at: a never-reported device returns the 1970 epoch; treat that
         // as "no real time" (null), not a real sample time.
@@ -300,7 +389,7 @@ public sealed class RingApiClient : IRingApiClient
             reportedAt = parsed;
         }
 
-        return new RingDeviceHealthDto(online, battery, signal, reportedAt);
+        return new RingDeviceHealthDto(online, battery, signal, reportedAt, power);
     }
 
     // Ring cite: Media Clips / Image Snapshots. POST download endpoints take

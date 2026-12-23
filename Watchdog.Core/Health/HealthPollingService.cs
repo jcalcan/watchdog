@@ -133,6 +133,12 @@ public sealed class HealthPollingService
                     Source = HealthSampleSource.Poll,
                 });
                 written++;
+                // Correct a stale power label when this reading proves one
+                // (e.g. doorbell mislabeled line-powered, now reporting %).
+                if (health.PowerType != PowerType.Unknown)
+                    device.PowerType = health.PowerType;
+                else if (health.BatteryPercent is not null)
+                    device.PowerType = PowerType.Battery;
                 device.LastOnlineState = health.OnlineState;
                 device.LastSeenAt = sampledAt;
                 await _detector.ApplyAsync(

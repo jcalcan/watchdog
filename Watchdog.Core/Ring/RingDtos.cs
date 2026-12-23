@@ -37,7 +37,10 @@ public sealed record RingDeviceHealthDto(
     bool OnlineState,
     int? BatteryPercent,
     string? SignalStrength = null,
-    DateTimeOffset? ReportedAt = null);
+    DateTimeOffset? ReportedAt = null,
+    // Power proven by this reading (real % => Battery, 255/supported=false
+    // => LinePowered, absent => Unknown). Lets a poll correct a stale row.
+    Watchdog.Core.Domain.PowerType PowerType = Watchdog.Core.Domain.PowerType.Unknown);
 
 /// <summary>
 /// Downloaded Ring media bytes plus safe response metadata. The pre-signed
