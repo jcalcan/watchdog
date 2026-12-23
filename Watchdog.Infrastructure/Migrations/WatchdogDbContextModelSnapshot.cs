@@ -276,6 +276,10 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("timestamptz")
                         .HasColumnName("last_seen_at");
 
+                    b.Property<string>("ManualPowerType")
+                        .HasColumnType("text")
+                        .HasColumnName("manual_power_type");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasColumnType("text")

@@ -328,7 +328,14 @@ public sealed class EfNotificationStore : INotificationStore
                 c.LastSampleAt,
             }).ToListAsync(cancellationToken);
 
+        var wiredIds = (await _db.Devices
+            .Where(d => d.HouseholdId == householdId)
+            .Select(d => new { d.Id, d.PowerType, d.ManualPowerType })
+            .ToListAsync(cancellationToken))
+            .Where(d => (d.ManualPowerType ?? d.PowerType) == PowerType.LinePowered)
+            .Select(d => d.Id).ToHashSet();
         var result = rows
+            .Where(r => !(r.Kind == HealthConditionKind.LowBattery && wiredIds.Contains(r.DeviceId)))
             .Select(r => new HealthAttention(r.DeviceId, r.DeviceName, r.Kind, r.Since, r.LastSampleAt))
             .ToList();
 
@@ -364,7 +371,8 @@ public sealed class EfNotificationStore : INotificationStore
                     result.Add(new HealthAttention(d.Id, d.Name, kind, since.Value, last!.Value));
             }
             Derive(HealthConditionKind.Offline, x => !x.OnlineState);
-            Derive(HealthConditionKind.LowBattery, x => x.BatteryPercent is int b ? b <= threshold : null);
+            if (d.EffectivePowerType != PowerType.LinePowered)
+                Derive(HealthConditionKind.LowBattery, x => x.BatteryPercent is int b ? b <= threshold : null);
             Derive(HealthConditionKind.PoorSignal, x => string.IsNullOrWhiteSpace(x.SignalStrength) ? null : HealthGuardian.IsPoorSignal(x.SignalStrength));
         }
 

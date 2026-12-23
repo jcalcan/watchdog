@@ -8,7 +8,8 @@ public sealed record HealthReading(
     bool Online,
     int? BatteryPercent,
     string? SignalStrength,
-    DateTimeOffset SampledAt);
+    DateTimeOffset SampledAt,
+    PowerType EffectivePowerType = PowerType.Unknown);
 
 /// <summary>The set of condition kinds a reading currently satisfies.</summary>
 public sealed record ConditionSnapshot(bool Offline, bool LowBattery, bool PoorSignal);
@@ -42,7 +43,8 @@ public static class HealthGuardian
     {
         var offline = !reading.Online;
         var threshold = pref.LowBatteryThreshold ?? 20;
-        var lowBattery = reading.BatteryPercent is { } battery && battery <= threshold;
+        var lowBattery = reading.EffectivePowerType != PowerType.LinePowered
+            && reading.BatteryPercent is { } battery && battery <= threshold;
         var poorSignal = IsPoorSignal(reading.SignalStrength);
         return new ConditionSnapshot(offline, lowBattery, poorSignal);
     }

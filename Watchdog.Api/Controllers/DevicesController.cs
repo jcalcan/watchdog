@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Watchdog.Api.Auth;
 using Watchdog.Core.Dashboard;
 using Watchdog.Core.Discovery;
+using Watchdog.Core.Domain;
 using Watchdog.Core.Health;
 using Watchdog.Core.Linking;
 
@@ -145,6 +146,43 @@ public sealed class DevicesController : ControllerBase
 
         var devices = await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken);
         return Ok(devices);
+    }
+
+    public sealed record PowerSourceRequest(string? Source);
+
+    /// <summary>
+    /// Owner power source: "battery", "wired", or "auto" (clear manual,
+    /// fall back to Ring-proven/Unknown). Household-scoped; RequireSession
+    /// enforces CSRF on mutating calls. Returns refreshed device list.
+    /// </summary>
+    [HttpPut("{id:guid}/power-source")]
+    public async Task<IActionResult> SetPowerSource(
+        Guid id, [FromBody] PowerSourceRequest request, CancellationToken cancellationToken)
+    {
+        PowerType? manual = request.Source?.Trim().ToLowerInvariant() switch
+        {
+            "battery" => PowerType.Battery,
+            "wired" => PowerType.LinePowered,
+            "auto" => null,
+            _ => (PowerType?)null,
+        };
+        if (request.Source?.Trim().ToLowerInvariant() is not ("battery" or "wired" or "auto"))
+        {
+            return Problem(title: "Invalid power source",
+                detail: "Source must be battery, wired, or auto.",
+                statusCode: StatusCodes.Status400BadRequest);
+        }
+        if (!await _queries.SetManualPowerTypeAsync(
+                _current.HouseholdId, id, manual, cancellationToken))
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "Device not found",
+                Detail = "No such device for this household.",
+                Status = StatusCodes.Status404NotFound,
+            });
+        }
+        return Ok(await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken));
     }
 
     private async Task TryImmediateHealthPollAsync(CancellationToken cancellationToken)

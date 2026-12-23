@@ -54,7 +54,8 @@ public sealed class EfDashboardQueries : IDashboardQueries
             var newest = samples.OrderByDescending(s => s.SampledAt).FirstOrDefault();
 
             views.Add(new DeviceView(
-                d.Id, d.RingDeviceId, d.Name, d.Kind, d.PowerType,
+                d.Id, d.RingDeviceId, d.Name, d.Kind, d.EffectivePowerType,
+                d.PowerType, d.ManualPowerType,
                 d.LastOnlineState, d.LastSeenAt, latestBattery, d.RemovedAt,
                 newest?.SignalStrength, newest?.SampledAt,
                 BuildAttention(d, samples.Select(x => new SampleRow(
@@ -74,6 +75,32 @@ public sealed class EfDashboardQueries : IDashboardQueries
     /// shows immediately, with Since = start of the trailing run of samples
     /// satisfying the condition.
     /// </summary>
+    public async Task<bool> SetManualPowerTypeAsync(
+        Guid householdId, Guid deviceId, PowerType? manualPowerType,
+        CancellationToken cancellationToken = default)
+    {
+        var device = await _db.Devices.FirstOrDefaultAsync(
+            d => d.Id == deviceId && d.HouseholdId == householdId, cancellationToken);
+        if (device is null) return false;
+        device.ManualPowerType = manualPowerType;
+        // A wired device cannot be low-battery: resolve any stale condition
+        // silently (no "battery recovered" alert for a setting change).
+        if (device.EffectivePowerType == PowerType.LinePowered)
+        {
+            var stale = await _db.DeviceHealthConditions
+                .Where(c => c.HouseholdId == householdId && c.DeviceId == deviceId
+                    && c.Kind == HealthConditionKind.LowBattery && c.Active)
+                .ToListAsync(cancellationToken);
+            foreach (var c in stale)
+            {
+                c.Active = false;
+                c.ResolvedAt = DateTimeOffset.UtcNow;
+            }
+        }
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     private static IReadOnlyList<DeviceAttentionView> BuildAttention(
         Device device,
         List<SampleRow> samples,
@@ -83,6 +110,8 @@ public sealed class EfDashboardQueries : IDashboardQueries
         var byKind = new Dictionary<HealthConditionKind, DeviceAttentionView>();
         foreach (var c in active)
         {
+            if (c.Kind == HealthConditionKind.LowBattery
+                && device.EffectivePowerType == PowerType.LinePowered) continue;
             byKind[c.Kind] = new DeviceAttentionView(
                 c.Kind.ToString(), HealthGuardian.KindLabel(c.Kind), c.Since, c.LastSampleAt);
         }
@@ -110,8 +139,9 @@ public sealed class EfDashboardQueries : IDashboardQueries
         }
 
         Derive(HealthConditionKind.Offline, x => !x.OnlineState);
-        Derive(HealthConditionKind.LowBattery,
-            x => x.BatteryPercent is { } b ? b <= lowBatteryThreshold : null);
+        if (device.EffectivePowerType != PowerType.LinePowered)
+            Derive(HealthConditionKind.LowBattery,
+                x => x.BatteryPercent is { } b ? b <= lowBatteryThreshold : null);
         Derive(HealthConditionKind.PoorSignal,
             x => string.IsNullOrWhiteSpace(x.SignalStrength) ? null : HealthGuardian.IsPoorSignal(x.SignalStrength));
 

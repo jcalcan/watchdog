@@ -166,7 +166,7 @@ public sealed class WebhookOutboxProcessor
                 {
                     await _health.ApplyAsync(
                         householdId,
-                        new Watchdog.Core.Notifications.HealthReading(device.Id, online, null, null, eventAt),
+                        new Watchdog.Core.Notifications.HealthReading(device.Id, online, null, null, eventAt, device.EffectivePowerType),
                         cancellationToken);
                 }
                 break;

@@ -144,7 +144,8 @@ public sealed class HealthPollingService
                 await _detector.ApplyAsync(
                     householdId,
                     new HealthReading(device.Id, health.OnlineState,
-                        health.BatteryPercent, health.SignalStrength, sampledAt),
+                        health.BatteryPercent, health.SignalStrength, sampledAt,
+                        device.EffectivePowerType),
                     cancellationToken);
             }
             catch (RingRateLimitedException ex)

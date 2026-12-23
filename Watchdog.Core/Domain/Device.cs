@@ -21,7 +21,19 @@ public class Device
     /// <summary>Device category as reported by Ring (e.g. doorbell, camera).</summary>
     public string? Kind { get; set; }
 
+    /// <summary>Power source proven by Ring data; Unknown when Ring reports none.</summary>
     public PowerType PowerType { get; set; } = PowerType.Unknown;
+
+    /// <summary>
+    /// Owner-set power source (Battery or LinePowered), or null for Auto.
+    /// Stored separately so discovery/health polling can never overwrite it:
+    /// Ring does not report power for cameras/doorbells, so the owner is the
+    /// only honest source for those devices.
+    /// </summary>
+    public PowerType? ManualPowerType { get; set; }
+
+    /// <summary>Manual choice wins, else Ring-proven, else Unknown. Never invented.</summary>
+    public PowerType EffectivePowerType => ManualPowerType ?? PowerType;
 
     /// <summary>Last time the device was seen online (UTC), if known.</summary>
     public DateTimeOffset? LastSeenAt { get; set; }

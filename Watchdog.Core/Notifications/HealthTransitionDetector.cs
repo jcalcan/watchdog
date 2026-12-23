@@ -51,6 +51,21 @@ public sealed class HealthTransitionDetector
             // Honest data only: a reading that carries no battery (null) tells us
             // NOTHING about the battery condition, so it must not enter OR clear it.
             // Likewise for signal. Offline is always carried (the online bool).
+            if (kind == HealthConditionKind.LowBattery
+                && reading.EffectivePowerType == PowerType.LinePowered)
+            {
+                // Wired devices have no low-battery condition. Resolve a stale
+                // one silently; never alert "recovered" for a power setting.
+                if (existing.TryGetValue(kind, out var stale) && stale.Active
+                    && reading.SampledAt >= stale.LastSampleAt)
+                {
+                    stale.Active = false;
+                    stale.ResolvedAt = reading.SampledAt;
+                    stale.LastSampleAt = reading.SampledAt;
+                    await _store.UpsertConditionAsync(stale, cancellationToken);
+                }
+                continue;
+            }
             if (kind == HealthConditionKind.LowBattery && reading.BatteryPercent is null)
             {
                 continue;

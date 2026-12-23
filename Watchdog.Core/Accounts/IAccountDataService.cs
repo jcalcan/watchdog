@@ -83,6 +83,7 @@ public sealed record AccountExportSubscription(
 
 public sealed record AccountExportDevice(
     Guid Id, string Name, string? Kind, string PowerType,
+    string? ManualPowerType,
     bool? LastOnlineState, DateTimeOffset? LastSeenAt, DateTimeOffset? RemovedAt);
 
 public sealed record AccountExportAlert(

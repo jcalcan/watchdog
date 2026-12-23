@@ -9,6 +9,8 @@ public sealed record DeviceView(
     string Name,
     string? Kind,
     PowerType PowerType,
+    PowerType RingPowerType,
+    PowerType? ManualPowerType,
     bool? LastOnlineState,
     DateTimeOffset? LastSeenAt,
     int? LatestBatteryPercent,
@@ -99,6 +101,15 @@ public interface IDashboardQueries
     /// <summary>Lists a household's devices with their latest battery reading.</summary>
     Task<IReadOnlyList<DeviceView>> GetDevicesAsync(
         Guid householdId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sets (Battery/LinePowered) or clears (null = Auto) the owner power
+    /// source for one household device. Returns false when the device is not
+    /// in the household. Discovery/health never touch this value.
+    /// </summary>
+    Task<bool> SetManualPowerTypeAsync(
+        Guid householdId, Guid deviceId, PowerType? manualPowerType,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Returns a household's alerts newest-first, bounded by <paramref name="limit"/>

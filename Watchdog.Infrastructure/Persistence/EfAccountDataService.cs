@@ -84,12 +84,13 @@ public sealed class EfAccountDataService : IAccountDataService
             .OrderBy(d => d.Name)
             .Select(d => new
             {
-                d.Id, d.Name, d.Kind, d.PowerType,
+                d.Id, d.Name, d.Kind, d.PowerType, d.ManualPowerType,
                 d.LastOnlineState, d.LastSeenAt, d.RemovedAt,
             })
             .ToListAsync(cancellationToken);
         var devices = deviceRows.Select(d => new AccountExportDevice(
-            d.Id, d.Name, d.Kind, d.PowerType.ToString(),
+            d.Id, d.Name, d.Kind, (d.ManualPowerType ?? d.PowerType).ToString(),
+            d.ManualPowerType?.ToString(),
             d.LastOnlineState, d.LastSeenAt, d.RemovedAt)).ToList();
         var deviceNames = devices.ToDictionary(d => d.Id, d => d.Name);
         string NameOf(Guid deviceId) =>
