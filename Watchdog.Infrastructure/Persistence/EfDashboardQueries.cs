@@ -302,8 +302,11 @@ public sealed class EfDashboardQueries : IDashboardQueries
             .Select(s => new OnlinePoint(s.SampledAt, s.OnlineState))
             .ToList();
 
+        // Signal is rendered as a list, newest first. Battery/online stay
+        // oldest first because they feed the time-series chart.
         var signal = ordered
             .Where(s => !string.IsNullOrEmpty(s.SignalStrength))
+            .OrderByDescending(s => s.SampledAt)
             .Select(s => new SignalPoint(s.SampledAt, s.SignalStrength!))
             .ToList();
 

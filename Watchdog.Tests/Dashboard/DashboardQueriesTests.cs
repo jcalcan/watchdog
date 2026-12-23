@@ -41,9 +41,11 @@ public class DashboardQueriesTests
         Assert.Equal(3, history.Online.Count);
         Assert.True(history.Online[0].Online);
         Assert.False(history.Online[1].Online);
-        // Signal series excludes the null-signal point -> 2 points.
+        // Signal series excludes the null-signal point -> 2 points, newest first
+        // for the list UI (battery/online above stay oldest first for charting).
         Assert.Equal(2, history.Signal.Count);
-        Assert.Equal("good", history.Signal[0].Value);
+        Assert.Equal("weak", history.Signal[0].Value);
+        Assert.Equal("good", history.Signal[1].Value);
     }
 
     [Fact]

@@ -94,13 +94,15 @@ function hasBattery(history: DeviceHistory): boolean {
   return history.battery.length > 0
 }
 
-/** Build the signal rows with honest category -> rank mapping. */
+/** Build signal rows newest first, with honest category -> rank mapping. */
 function toSignalRows(history: DeviceHistory): SignalRow[] {
-  return history.signal.map((s) => ({
-    sampledAt: s.sampledAt,
-    value: s.value,
-    rank: s.value in SIGNAL_RANK ? SIGNAL_RANK[s.value] : null,
-  }))
+  return history.signal
+    .map((s) => ({
+      sampledAt: s.sampledAt,
+      value: s.value,
+      rank: s.value in SIGNAL_RANK ? SIGNAL_RANK[s.value] : null,
+    }))
+    .sort((a, b) => new Date(b.sampledAt).getTime() - new Date(a.sampledAt).getTime())
 }
 
 /**

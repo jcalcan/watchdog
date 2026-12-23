@@ -79,6 +79,9 @@ describe('DeviceHealthChart signal + battery honesty', () => {
     // Known category shown by its label; unknown value shown verbatim (never coerced).
     expect(await screen.findByText('good')).toBeInTheDocument()
     expect(screen.getByText('weird-new-value')).toBeInTheDocument()
+    // Signal list is newest first even when the API sends oldest first.
+    const rows = document.querySelectorAll('.wd-signal-row .wd-signal-value')
+    expect([...rows].map((r) => r.textContent)).toEqual(['weird-new-value', 'good'])
     // The line-powered note must NOT appear when battery data exists.
     expect(screen.queryByText(/line-powered and reports no battery/i)).not.toBeInTheDocument()
   })
