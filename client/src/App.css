@@ -264,6 +264,27 @@
   background: var(--wd-brand-050);
   box-shadow: 0 0 0 1px var(--wd-brand);
 }
+.wd-device-card-main {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: var(--wd-space-3);
+  width: 100%;
+}
+.wd-device-card-main:focus-visible {
+  outline: 2px solid var(--wd-brand);
+  outline-offset: 2px;
+}
+.wd-device-power-source {
+  display: flex;
+  align-items: center;
+  gap: var(--wd-space-2);
+  font-size: var(--wd-fs-sm, 0.875rem);
+}
+.wd-device-power-source select {
+  min-height: 36px;
+}
 .wd-device-card-top {
   display: flex;
   align-items: center;

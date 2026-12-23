@@ -210,4 +210,25 @@ describe('DeviceList (R2/R3)', () => {
 
     await waitFor(() => expect(onSessionExpired).toHaveBeenCalledTimes(1))
   })
+  it('owner sets Wired power source and card updates to wired', async () => {
+    const indoor = {
+      ...batteryDevice, id: 'd3', name: 'Indoor cam', kind: 'camera',
+      powerType: PowerType.Unknown, ringPowerType: PowerType.Unknown,
+      manualPowerType: null, latestBatteryPercent: null,
+    }
+    const wired = { ...indoor, powerType: PowerType.LinePowered, manualPowerType: PowerType.LinePowered }
+    globalThis.fetch = vi.fn()
+      .mockResolvedValueOnce(jsonResponse([indoor]))
+      .mockResolvedValueOnce(jsonResponse([wired])) as unknown as typeof fetch
+    render(<DeviceList selectedDeviceId={null} onSelect={() => {}} onSessionExpired={() => {}} />)
+    const select = await screen.findByLabelText(/power source for indoor cam/i)
+    expect(screen.getByText('Unknown')).toBeInTheDocument()
+    fireEvent.change(select, { target: { value: 'wired' } })
+    expect(await screen.findByText(/line-powered \(set by you\)/i)).toBeInTheDocument()
+    expect(screen.getAllByText('Wired').length).toBeGreaterThanOrEqual(2)
+    const [, init] = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[1]
+    expect(init.method).toBe('PUT')
+    expect(JSON.parse(init.body)).toEqual({ source: 'wired' })
+  })
+
 })

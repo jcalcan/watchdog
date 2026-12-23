@@ -5,7 +5,9 @@ import {
   isSessionExpired,
   LinkState,
   refreshDevices,
+  setDevicePowerSource,
   type Device,
+  type PowerSourceChoice,
   type LinkState as LinkStateType,
 } from '../api/watchdog'
 import DeviceCard from './DeviceCard'
@@ -97,6 +99,15 @@ export function DeviceList({
     }
   }
 
+  async function handlePowerSource(device: Device, source: PowerSourceChoice) {
+    try {
+      publish(await setDevicePowerSource(device.id, source))
+    } catch (err: unknown) {
+      if (isSessionExpired(err)) onSessionExpired()
+      throw err
+    }
+  }
+
   const refreshControl = (
     <div className="wd-device-actions">
       <button
@@ -154,6 +165,7 @@ export function DeviceList({
               device={device}
               selected={device.id === selectedDeviceId}
               onSelect={onSelect}
+              onPowerSourceChange={handlePowerSource}
             />
           </li>
         ))}

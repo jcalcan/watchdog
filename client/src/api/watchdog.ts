@@ -69,7 +69,12 @@ export interface Device {
   ringDeviceId: string;
   name: string;
   kind: string | null;
+  /** Effective power: manual choice, else Ring-proven, else Unknown. */
   powerType: PowerType;
+  /** Power proven by Ring data alone. */
+  ringPowerType?: PowerType;
+  /** Owner-set power; null/undefined = Auto. */
+  manualPowerType?: PowerType | null;
   /** null when the device's online state has never been observed. */
   lastOnlineState: boolean | null;
   lastSeenAt: string | null;
@@ -390,6 +395,25 @@ export async function refreshDevices(signal?: AbortSignal): Promise<Device[]> {
       );
     }
     throw new Error(`Refresh failed: ${response.status}`);
+  }
+  return (await response.json()) as Device[];
+}
+
+export type PowerSourceChoice = "auto" | "battery" | "wired";
+
+/** PUT /api/devices/{id}/power-source — owner power source, CSRF echoed. */
+export async function setDevicePowerSource(
+  deviceId: string,
+  source: PowerSourceChoice,
+): Promise<Device[]> {
+  const csrf = readCookie("wd_csrf") ?? "";
+  const response = await request(`/api/devices/${deviceId}/power-source`, {
+    method: "PUT",
+    headers: { "X-CSRF-Token": csrf, "Content-Type": "application/json" },
+    body: JSON.stringify({ source }),
+  });
+  if (!response.ok) {
+    throw new Error(`Could not save power source: ${response.status}`);
   }
   return (await response.json()) as Device[];
 }
