@@ -72,10 +72,13 @@ public sealed class IncidentNotificationDispatcher
         // Channels (email/push) are independent switches checked after the
         // shared suppression rules below.
 
-        // 1. Snooze (evaluated at first-event time, like quiet hours): a
-        //    household-wide snooze suppresses delivery while alerts still record.
-        var snoozes = await _store.GetSnoozesActiveAtAsync(
-            notification.HouseholdId, notification.FirstEventAt, cancellationToken);
+        // 1. Snooze: suppress when silenced at first-event time OR at dispatch
+        //    time. Muting during the 60s grouping window (or before a retry)
+        //    must stop delivery; resuming never retro-sends a suppressed row.
+        var snoozes = (await _store.GetSnoozesActiveAtAsync(
+                notification.HouseholdId, notification.FirstEventAt, cancellationToken))
+            .Concat(await _store.GetSnoozesActiveAtAsync(
+                notification.HouseholdId, now, cancellationToken)).ToList();
         if (snoozes.Any(x => x.DeviceId is null))
         {
             return await SuppressAsync(notification, SuppressionReason.SnoozedAll, now, cancellationToken);

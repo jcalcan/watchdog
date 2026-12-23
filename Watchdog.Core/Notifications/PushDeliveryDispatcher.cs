@@ -109,7 +109,7 @@ public sealed class PushDeliveryDispatcher
             {
                 continue;
             }
-            await ProcessOneAsync(delivery, now, cancellationToken);
+            await ProcessOneAsync(delivery, now, cancellationToken, bypassSnooze: true);
             switch (delivery.Status)
             {
                 case PushDeliveryStatus.Sent: sent++; break;
@@ -141,8 +141,25 @@ public sealed class PushDeliveryDispatcher
     }
 
     private async Task<bool> ProcessOneAsync(
-        PushDelivery delivery, DateTimeOffset now, CancellationToken cancellationToken)
+        PushDelivery delivery, DateTimeOffset now, CancellationToken cancellationToken,
+        bool bypassSnooze = false)
     {
+        // Send-time silence check: a push queued before the user muted (or a
+        // retry due while muted) must not land. Terminal suppression, so
+        // resuming never retro-sends it. Explicit test pushes bypass.
+        if (!bypassSnooze)
+        {
+            var snoozes = await _store.GetSnoozesActiveAtAsync(
+                delivery.HouseholdId, now, cancellationToken);
+            if (snoozes.Any(x => x.DeviceId is null))
+            {
+                delivery.Status = PushDeliveryStatus.Suppressed;
+                delivery.NextAttemptAt = null;
+                await _store.SavePushDeliveryAsync(delivery, cancellationToken);
+                _logger.LogInformation("Web push suppressed (reason=snoozed_all).");
+                return true;
+            }
+        }
         if (delivery.Subscription is null)
         {
             delivery.Status = PushDeliveryStatus.Pruned;

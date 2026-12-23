@@ -7,6 +7,8 @@ public enum PushDeliveryStatus
     Failed = 2,
     /// <summary>Subscription expired/gone (404/410) and was pruned.</summary>
     Pruned = 3,
+    /// <summary>Silenced at send time; terminal, never retro-sent on resume.</summary>
+    Suppressed = 4,
 }
 
 /// <summary>

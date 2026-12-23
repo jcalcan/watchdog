@@ -186,6 +186,106 @@ public class SnoozeTests
         Assert.True(reread.DeviceHealthConditions.Single().Active); // condition recorded
     }
 
+
+    [Fact]
+    public async Task Muting_after_event_before_dispatch_suppresses_and_resume_never_retro_sends()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(T0);
+        var email = new CapturingEmailSender();
+        SeedHousehold(db, HouseholdA, "a@example.com");
+        var device = SeedDevice(db, HouseholdA, "Front Door");
+        var groupId = Guid.NewGuid();
+        SeedAlert(db, HouseholdA, device, groupId, T0);
+        SeedNotification(db, HouseholdA, groupId, T0);
+        db.SaveChanges();
+        var store = new EfNotificationStore(db);
+        // Event at T0, user mutes 30s later inside grouping window.
+        await store.SetSnoozeAsync(Snooze(HouseholdA, null, T0.AddSeconds(30), 30));
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await IncidentDispatcher(db, clock, email).RunOnceAsync();
+        Assert.Empty(email.Incidents);
+        Assert.Equal(SuppressionReason.SnoozedAll,
+            db.IncidentNotifications.Single().SuppressedReason);
+        // Resume: suppressed row must not retro-send.
+        await store.CancelSnoozeAsync(HouseholdA, null, clock.UtcNow);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await IncidentDispatcher(db, clock, email).RunOnceAsync();
+        Assert.Empty(email.Incidents);
+    }
+
+    [Fact]
+    public async Task Per_device_mute_after_event_drops_only_that_device_at_dispatch()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(T0);
+        var email = new CapturingEmailSender();
+        SeedHousehold(db, HouseholdA, "a@example.com");
+        var front = SeedDevice(db, HouseholdA, "Front Door");
+        var indoor = SeedDevice(db, HouseholdA, "Indoor cam");
+        var groupId = Guid.NewGuid();
+        SeedAlert(db, HouseholdA, front, groupId, T0);
+        SeedAlert(db, HouseholdA, indoor, groupId, T0.AddSeconds(10));
+        SeedNotification(db, HouseholdA, groupId, T0);
+        db.SaveChanges();
+        await new EfNotificationStore(db).SetSnoozeAsync(
+            Snooze(HouseholdA, front, T0.AddSeconds(30), 30));
+        clock.Advance(TimeSpan.FromMinutes(2));
+        await IncidentDispatcher(db, clock, email).RunOnceAsync();
+        var sent = Assert.Single(email.Incidents);
+        Assert.Contains("Indoor cam", sent.Body);
+        Assert.DoesNotContain("Front Door", sent.Body);
+    }
+
+    [Fact]
+    public async Task Queued_push_muted_before_send_is_suppressed_not_retro_sent()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(T0);
+        SeedHousehold(db, HouseholdA, "a@example.com");
+        db.SaveChanges();
+        var userId = db.Users.Single().Id;
+        db.PushSubscriptions.Add(new PushSubscription
+        {
+            Id = Guid.NewGuid(), HouseholdId = HouseholdA, UserId = userId,
+            Endpoint = "https://push.example/sub1", P256dh = "p256", Auth = "auth",
+            CreatedAt = T0, UpdatedAt = T0,
+        });
+        db.SaveChanges();
+        var sender = new FakePushSender();
+        var store = new EfNotificationStore(db);
+        var push = new PushDeliveryDispatcher(store, sender, clock,
+            NullLogger<PushDeliveryDispatcher>.Instance);
+        await push.EnqueueForHouseholdAsync(HouseholdA, "incident:g1",
+            new PushMessage("t", "b", "/", "incident:g1"));
+        await store.SetSnoozeAsync(Snooze(HouseholdA, null, T0.AddSeconds(10), 30));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(1, await push.RunOnceAsync());
+        Assert.Empty(sender.Sent);
+        Assert.Equal(PushDeliveryStatus.Suppressed, db.PushDeliveries.Single().Status);
+        await store.CancelSnoozeAsync(HouseholdA, null, clock.UtcNow);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(0, await push.RunOnceAsync());
+        Assert.Empty(sender.Sent);
+    }
+
+    private sealed class FakePushSender : IPushSender
+    {
+        public bool IsConfigured => true;
+        public string? PublicKey => "test-public-key";
+        public List<PushMessage> Sent { get; } = new();
+        public Task<PushSendOutcome> SendAsync(
+            PushSubscription subscription, PushMessage message,
+            CancellationToken cancellationToken = default)
+        {
+            Sent.Add(message);
+            return Task.FromResult(PushSendOutcome.Sent);
+        }
+    }
+
     [Fact]
     public async Task Snooze_api_round_trip_validation_and_csrf()
     {
