@@ -131,6 +131,9 @@ public sealed record AccountExportPacket(
     string Title, DateTimeOffset CreatedAt, DateTimeOffset? ExportedAt,
     IReadOnlyList<AccountExportPacketItem> Items);
 
+public sealed record AccountExportBetaFeedback(
+    int Rating, string Category, string Message, DateTimeOffset CreatedAt);
+
 public sealed record AccountExportPacketItem(
     string DeviceName, string MediaKind, DateTimeOffset CapturedAt);
 
@@ -159,4 +162,5 @@ public sealed record AccountExportData(
     IReadOnlyList<AccountExportPushDelivery> PushDeliveries,
     IReadOnlyList<AccountExportWebhookEvent> WebhookEvents,
     IReadOnlyList<AccountExportPacket> Packets,
-    IReadOnlyList<AccountExportMedia> Media);
+    IReadOnlyList<AccountExportMedia> Media,
+    IReadOnlyList<AccountExportBetaFeedback>? BetaFeedback = null);

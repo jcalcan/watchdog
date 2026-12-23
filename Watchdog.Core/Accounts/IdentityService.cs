@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Watchdog.Core.Abstractions;
+using Watchdog.Core.Beta;
 using Watchdog.Core.Domain;
 
 namespace Watchdog.Core.Accounts;
@@ -26,6 +27,13 @@ public enum MagicLinkRequestOutcome
 
     /// <summary>The per-email request rate limit was hit; no new link issued.</summary>
     RateLimited,
+
+    /// <summary>
+    /// Invite-only mode is on, the email has no account, and no valid
+    /// email-bound beta invite was presented. No link issued. The HTTP layer
+    /// still answers neutrally, so this reveals nothing to the caller.
+    /// </summary>
+    InviteRequired,
 }
 
 /// <summary>
@@ -57,14 +65,19 @@ public sealed class IdentityService
     private readonly IEmailSender _email;
     private readonly IClock _clock;
     private readonly ILogger<IdentityService> _logger;
+    private readonly IBetaStore? _betaStore;
+    private readonly BetaOptions _betaOptions;
 
     public IdentityService(
-        IIdentityStore store, IEmailSender email, IClock clock, ILogger<IdentityService> logger)
+        IIdentityStore store, IEmailSender email, IClock clock, ILogger<IdentityService> logger,
+        IBetaStore? betaStore = null, BetaOptions? betaOptions = null)
     {
         _store = store;
         _email = email;
         _clock = clock;
         _logger = logger;
+        _betaStore = betaStore;
+        _betaOptions = (betaOptions ?? new BetaOptions()).Normalized();
     }
 
     /// <summary>
@@ -75,10 +88,29 @@ public sealed class IdentityService
     /// </summary>
     public async Task<MagicLinkRequestOutcome> RequestMagicLinkAsync(
         string rawEmail, Func<string, string> buildUrl, CancellationToken cancellationToken = default,
-        string? returnPath = null)
+        string? returnPath = null, string? inviteCode = null)
     {
         var email = Normalize(rawEmail);
         var now = _clock.UtcNow;
+
+        // Invite-only gate: existing accounts and admins always sign in as
+        // before. A NEW email needs a valid invite bound to that exact email;
+        // anything else gets no link (and the caller still sees neutral 202).
+        Guid? betaInviteId = null;
+        if (_betaOptions.InviteOnly && !_betaOptions.IsAdmin(email)
+            && await _store.FindUserByEmailAsync(email, cancellationToken) is null)
+        {
+            var invite = _betaStore is null
+                ? null
+                : await new BetaService(_betaStore, _betaOptions, _clock)
+                    .ValidateInviteAsync(email, inviteCode, cancellationToken);
+            if (invite is null)
+            {
+                _logger.LogWarning("Magic-link request blocked: invite required for a new email.");
+                return MagicLinkRequestOutcome.InviteRequired;
+            }
+            betaInviteId = invite.Id;
+        }
 
         var recent = await _store.CountRecentMagicLinksAsync(email, now - RateWindow, cancellationToken);
         if (recent >= MaxLinksPerEmailWindow)
@@ -104,6 +136,7 @@ public sealed class IdentityService
             // token so it survives opening the email in another tab/device.
             // Sanitized to a safe app-local path; never stored raw.
             ReturnPath = SanitizeReturnPath(returnPath),
+            BetaInviteId = betaInviteId,
         };
         await _store.AddMagicLinkAsync(token, cancellationToken);
 
@@ -194,14 +227,36 @@ public sealed class IdentityService
     private async Task<SignInResult> CompleteSignInAsync(
         MagicLinkToken token, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        var user = await _store.FindUserByEmailAsync(token.Email, cancellationToken);
+
+        // Invite-only: a first sign-in must spend the invite bound at request
+        // time. Checked before consuming anything, so a revoked/expired invite
+        // fails neutrally and creates no account. Existing users unaffected.
+        var spendInvite = user is null && _betaOptions.InviteOnly
+            && !_betaOptions.IsAdmin(token.Email);
+        if (spendInvite)
+        {
+            if (_betaStore is null || token.BetaInviteId is null
+                || !await _betaStore.TryRedeemInviteAsync(
+                    token.BetaInviteId.Value, token.Email, now, cancellationToken))
+            {
+                _logger.LogWarning("First sign-in blocked: beta invite missing or spent.");
+                return SignInResult.Fail();
+            }
+        }
+
         // Single use: consume before issuing the session.
         await _store.ConsumeMagicLinkAsync(token, now, cancellationToken);
 
-        var user = await _store.FindUserByEmailAsync(token.Email, cancellationToken);
         Household household;
         if (user is null)
         {
             (user, household) = await _store.CreateUserWithHouseholdAsync(token.Email, now, cancellationToken);
+            if (spendInvite && _betaStore is not null && token.BetaInviteId is not null)
+            {
+                await _betaStore.AttachRedemptionAsync(
+                    token.BetaInviteId.Value, user.Id, household.Id, cancellationToken);
+            }
         }
         else
         {

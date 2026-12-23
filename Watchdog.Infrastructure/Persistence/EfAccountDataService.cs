@@ -291,6 +291,14 @@ public sealed class EfAccountDataService : IAccountDataService
                 ? "awaiting"
                 : link.NeedsRelink ? "needs_relink" : "claimed";
 
+        var betaFeedbackRows = await _db.BetaFeedback.AsNoTracking()
+            .Where(f => f.HouseholdId == householdId)
+            .Select(f => new { f.Rating, f.Category, f.Message, f.CreatedAt })
+            .ToListAsync(cancellationToken);
+        var betaFeedback = betaFeedbackRows
+            .Select(f => new AccountExportBetaFeedback(f.Rating, f.Category, f.Message, f.CreatedAt))
+            .OrderBy(f => f.CreatedAt).ToList();
+
         return new AccountExportData(
             new AccountExportAccount(
                 user.Email, user.CreatedAt, user.LastSignInAt,
@@ -300,7 +308,7 @@ public sealed class EfAccountDataService : IAccountDataService
             healthNotifications, preferences,
             mutedDeviceIds.Select(NameOf).ToList(), snoozes,
             pushCreatedAt.Count, pushCreatedAt, pushDeliveries,
-            webhookEvents, packets, media);
+            webhookEvents, packets, media, betaFeedback);
     }
 
     public async Task<byte[]?> GetMediaBytesAsync(
@@ -524,6 +532,10 @@ public sealed class EfAccountDataService : IAccountDataService
         // Explicit scoped deletes, children before parents. Ring tokens die
         // with the link row; nothing here calls Ring, so a Ring outage can
         // never block local deletion.
+        await _db.BetaFeedback.Where(f => f.HouseholdId == householdId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await _db.BetaInvites.Where(i => i.RedeemedHouseholdId == householdId)
+            .ExecuteDeleteAsync(cancellationToken);
         await _db.PushDeliveries.Where(p => p.HouseholdId == householdId)
             .ExecuteDeleteAsync(cancellationToken);
         await _db.PushSubscriptions.Where(p => p.HouseholdId == householdId)

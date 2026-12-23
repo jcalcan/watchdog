@@ -148,6 +148,16 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
 
     // Identity (email magic link). Email sender: log-only in Development; a real
     // provider must be registered outside Development or startup fails.
+    // Beta invites: invite-only gate, admin allowlist, and invite cap all
+    // come from env (BETA_*), never committed values. Default off, cap 9
+    // (Ring staging allows 10 test users and the owner uses one slot).
+    builder.Services.AddBeta(new Watchdog.Core.Beta.BetaOptions
+    {
+        InviteOnly = string.Equals(Config("BETA_INVITE_ONLY"), "true", StringComparison.OrdinalIgnoreCase),
+        AdminEmails = Config("BETA_ADMIN_EMAILS"),
+        MaxInvites = int.TryParse(Config("BETA_MAX_INVITES"), out var betaMax) ? betaMax : 9,
+        InviteLifetimeDays = int.TryParse(Config("BETA_INVITE_LIFETIME_DAYS"), out var betaDays) ? betaDays : 14,
+    });
     builder.Services.AddIdentity(
         builder.Environment.IsDevelopment(),
         new Watchdog.Infrastructure.Accounts.EmailProviderConfig

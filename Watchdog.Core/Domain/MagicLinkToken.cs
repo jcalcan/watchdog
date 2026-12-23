@@ -50,4 +50,11 @@ public class MagicLinkToken
     /// the service limit the code is dead (the high-entropy link still works).
     /// </summary>
     public int CodeAttempts { get; set; }
+
+    /// <summary>
+    /// Beta invite bound to this sign-in request, when invite-only mode is on
+    /// and the email has no account yet. The invite is spent only when this
+    /// token completes a first sign-in; requesting a link never burns it.
+    /// </summary>
+    public Guid? BetaInviteId { get; set; }
 }

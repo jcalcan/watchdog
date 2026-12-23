@@ -39,7 +39,7 @@ public sealed class AuthController : ControllerBase
     /// <summary>Default place to send a verified browser when no return path was bound.</summary>
     private const string DefaultReturnPath = "/";
 
-    public sealed record RequestLinkBody(string? Email, string? ReturnPath);
+    public sealed record RequestLinkBody(string? Email, string? ReturnPath, string? InviteCode = null);
 
     /// <summary>
     /// Requests a magic link. The response is identical whether or not the email
@@ -68,7 +68,7 @@ public sealed class AuthController : ControllerBase
         // /ring/link?nonce&time) is bound to the token server-side so it survives
         // opening the email in another tab/device; the service sanitizes it.
         await _identity.RequestMagicLinkAsync(
-            email, BuildUrl, cancellationToken, returnPath: body?.ReturnPath);
+            email, BuildUrl, cancellationToken, returnPath: body?.ReturnPath, inviteCode: body?.InviteCode);
 
         return Accepted(new { message = "If that email can sign in, a code and link are on their way." });
     }

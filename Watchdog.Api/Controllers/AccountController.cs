@@ -125,6 +125,7 @@ public sealed class AccountController : ControllerBase
         });
         AddJson(zip, "webhook-events.json", data.WebhookEvents);
         AddJson(zip, "incident-packets.json", data.Packets);
+        AddJson(zip, "beta-feedback.json", data.BetaFeedback ?? []);
 
         foreach (var item in data.Media.Where(m => m.ZipPath is not null))
         {

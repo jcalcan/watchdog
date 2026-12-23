@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Watchdog.Core.Abstractions;
 using Watchdog.Core.Accounts;
+using Watchdog.Core.Beta;
 using Watchdog.Core.Dashboard;
 using Watchdog.Core.Discovery;
 using Watchdog.Core.Health;
@@ -180,6 +181,16 @@ public static class InfrastructureServiceCollectionExtensions
     public static IServiceCollection AddDashboardQueries(this IServiceCollection services)
     {
         services.AddScoped<IDashboardQueries, EfDashboardQueries>();
+        return services;
+    }
+
+    /// <summary>Registers the beta invite + feedback system.</summary>
+    public static IServiceCollection AddBeta(
+        this IServiceCollection services, BetaOptions options)
+    {
+        services.AddSingleton(options.Normalized());
+        services.AddScoped<IBetaStore, EfBetaStore>();
+        services.AddScoped<BetaService>();
         return services;
     }
 

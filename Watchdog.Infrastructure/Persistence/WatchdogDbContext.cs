@@ -42,6 +42,8 @@ public class WatchdogDbContext : DbContext
     public DbSet<IncidentMedia> IncidentMedia => Set<IncidentMedia>();
     public DbSet<AccountDeletionCode> AccountDeletionCodes => Set<AccountDeletionCode>();
     public DbSet<AccountDeletionAudit> AccountDeletionAudits => Set<AccountDeletionAudit>();
+    public DbSet<BetaInvite> BetaInvites => Set<BetaInvite>();
+    public DbSet<BetaFeedback> BetaFeedback => Set<BetaFeedback>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -77,5 +79,7 @@ public class WatchdogDbContext : DbContext
         modelBuilder.ApplyConfiguration(new IncidentMediaConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new AccountDeletionCodeConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new AccountDeletionAuditConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new BetaInviteConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new BetaFeedbackConfiguration(isNpgsql));
     }
 }
