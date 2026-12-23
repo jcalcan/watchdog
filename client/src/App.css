@@ -701,6 +701,12 @@
   background: var(--wd-surface-2); color: var(--wd-text-faint);
   border: 1px dashed var(--wd-border-strong);
 }
+.wd-latest-media { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--wd-space-3); flex: 1 1 320px; min-width: 0; }
+.wd-latest-media-item { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.wd-latest-media-item .wd-latest-thumb { width: 100%; max-width: none; }
+.wd-latest-media-item figcaption { font-size: var(--wd-fs-sm); color: var(--wd-text-muted); font-weight: 600; }
+.wd-latest-devices { display: flex; flex-wrap: wrap; gap: 6px; }
+.wd-latest-device-chip { padding: 2px 10px; border-radius: var(--wd-radius-pill); background: var(--wd-surface-2); border: 1px solid var(--wd-border); font-size: var(--wd-fs-sm); font-weight: 650; }
 .wd-latest-body { display: flex; flex-direction: column; align-items: flex-start; gap: var(--wd-space-2); min-width: 0; }
 .wd-latest-title { font-size: var(--wd-fs-lg); color: var(--wd-ink-900); text-transform: capitalize; }
 .wd-latest-report {

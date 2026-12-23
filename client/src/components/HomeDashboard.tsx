@@ -199,9 +199,12 @@ export function HomeDashboard({
     linkState === LinkState.NeedsRelink ||
     linkState === LinkState.Unlinked
   const latest = data.incidents[0] ?? null
-  const snapshot = data.latestDetail?.media?.find(
-    (m) => m.kind === 'snapshot' && m.status === 'ready',
-  )
+  // Grouped incidents can span several devices: show every device's
+  // snapshot/clip, not just the first footage found.
+  const latestMedia = data.latestDetail?.media ?? []
+  const readySnapshots = latestMedia.filter((m) => m.kind === 'snapshot' && m.status === 'ready')
+  const readyClips = latestMedia.filter((m) => m.kind === 'clip' && m.status === 'ready')
+  const pendingMedia = latestMedia.filter((m) => m.status !== 'ready')
   const latestTitle = latest
     ? `${latest.deviceNames.join(', ')} ${latest.eventTypes.map(eventLabel).join(', ').toLowerCase()}`
     : null
@@ -302,13 +305,32 @@ export function HomeDashboard({
         </div>
         {latest ? (
           <article className="wd-latest-card">
-            {snapshot && data.latestDetail ? (
-              <img
-                className="wd-latest-thumb"
-                src={incidentMediaUrl(data.latestDetail.groupId, snapshot.id)}
-                alt={`${snapshot.deviceName} snapshot`}
-                loading="lazy"
-              />
+            {data.latestDetail && (readySnapshots.length > 0 || readyClips.length > 0) ? (
+              <div className="wd-latest-media" aria-label="Incident footage by device">
+                {readySnapshots.map((m) => (
+                  <figure key={m.id} className="wd-latest-media-item">
+                    <img
+                      className="wd-latest-thumb"
+                      src={incidentMediaUrl(data.latestDetail!.groupId, m.id)}
+                      alt={`${m.deviceName} snapshot`}
+                      loading="lazy"
+                    />
+                    <figcaption>{m.deviceName} snapshot</figcaption>
+                  </figure>
+                ))}
+                {readyClips.map((m) => (
+                  <figure key={m.id} className="wd-latest-media-item">
+                    <video
+                      className="wd-latest-thumb"
+                      src={incidentMediaUrl(data.latestDetail!.groupId, m.id)}
+                      controls
+                      preload="metadata"
+                      aria-label={`${m.deviceName} clip`}
+                    />
+                    <figcaption>{m.deviceName} clip</figcaption>
+                  </figure>
+                ))}
+              </div>
             ) : (
               <span className="wd-latest-thumb wd-latest-thumb-empty" aria-hidden="true">
                 <Icon name="video" size={30} />
@@ -320,6 +342,16 @@ export function HomeDashboard({
                 <Icon name="clock" size={15} />
                 {timeLabel(latest.startedAt)}
               </span>
+              <span className="wd-latest-devices" aria-label="Devices in this incident">
+                {latest.deviceNames.map((name) => (
+                  <span key={name} className="wd-latest-device-chip">{name}</span>
+                ))}
+              </span>
+              {pendingMedia.length > 0 ? (
+                <span className="wd-home-status-sub">
+                  {pendingMedia.map((m) => `${m.deviceName} ${m.kind} ${m.status}`).join(' · ')}
+                </span>
+              ) : null}
               <button
                 type="button"
                 className="wd-latest-report"

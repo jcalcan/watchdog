@@ -51,7 +51,7 @@ describe('HomeDashboard latest incident', () => {
         onSessionExpired={() => {}}
       />,
     )
-    expect(await screen.findByText(/front door/i)).toBeInTheDocument()
+    expect(await screen.findByText(/front door doorbell press/i)).toBeInTheDocument()
 
     // A newer incident lands while Home stays open; focus refetch shows it.
     incidents = [{
@@ -61,6 +61,44 @@ describe('HomeDashboard latest incident', () => {
     await act(async () => {
       window.dispatchEvent(new Event('focus'))
     })
-    expect(await screen.findByText(/backdoor/i)).toBeInTheDocument()
+    expect((await screen.findAllByText(/backdoor/i)).length).toBeGreaterThan(0)
+  })
+
+  it('shows every device snapshot and clip in a grouped incident', async () => {
+    const grouped = {
+      ...newestActivity, deviceNames: ['Front Door', 'Indoor cam', 'Backdoor'], eventCount: 3,
+    }
+    const media = (id: string, kind: string, deviceName: string, status = 'ready') => ({
+      id, kind, status, unavailableReason: null, deviceName,
+      eventAt: grouped.startedAt, contentType: null, fileName: null, sizeBytes: 10,
+      sha256: null, mediaTimestampAt: null, mediaDurationMs: null, attemptCount: 1,
+      nextAttemptAt: null, fetchedAt: null, expiresAt: null,
+    })
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/vault/incidents/')) return Promise.resolve(json({
+        ...detail(grouped.groupId),
+        media: [
+          media('m1', 'snapshot', 'Front Door'), media('m2', 'clip', 'Front Door'),
+          media('m3', 'snapshot', 'Indoor cam'), media('m4', 'clip', 'Indoor cam'),
+          media('m5', 'snapshot', 'Backdoor', 'pending'),
+        ],
+      }))
+      if (url.includes('/api/vault/incidents')) return Promise.resolve(json([grouped]))
+      if (url.includes('/api/devices')) return Promise.resolve(json([]))
+      if (url.includes('/api/alerts')) return Promise.resolve(json({ alerts: [], nextCursor: null }))
+      if (url.includes('health-summary')) return Promise.resolve(json([]))
+      if (url.includes('/api/notifications/snoozes')) return Promise.resolve(json([]))
+      return Promise.resolve(json({}))
+    }) as unknown as typeof fetch
+    render(
+      <HomeDashboard linkState={LinkState.Claimed} onNavigate={() => {}}
+        onViewReport={() => {}} onSessionExpired={() => {}} />,
+    )
+    expect(await screen.findByAltText('Front Door snapshot')).toBeInTheDocument()
+    expect(screen.getByAltText('Indoor cam snapshot')).toBeInTheDocument()
+    expect(screen.getByLabelText('Front Door clip')).toBeInTheDocument()
+    expect(screen.getByLabelText('Indoor cam clip')).toBeInTheDocument()
+    expect(screen.getByText(/backdoor snapshot pending/i)).toBeInTheDocument()
   })
 })
