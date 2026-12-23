@@ -43,7 +43,7 @@ afterEach(() => {
 })
 
 describe('DeviceList (R2/R3)', () => {
-  it('renders power-type label, battery, null battery as "—", and the Removed badge', async () => {
+  it('renders power-type label, battery, null battery as "Not reported", and the Removed badge', async () => {
     globalThis.fetch = vi
       .fn()
       .mockResolvedValue(jsonResponse([batteryDevice, removedLinePowered])) as unknown as typeof fetch
@@ -60,9 +60,9 @@ describe('DeviceList (R2/R3)', () => {
     expect(screen.getByText('Garage Cam')).toBeInTheDocument()
     // Derived power-type labels (rendered as the Power stat value).
     expect(screen.getByText('Line-powered')).toBeInTheDocument()
-    // Battery value present, and null battery + null signal render as "—".
+    // Battery value present, and null battery + null signal render as "Not reported".
     expect(screen.getByText('72%')).toBeInTheDocument()
-    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('Not reported').length).toBeGreaterThanOrEqual(1)
     // Removed badge only on the removed device.
     expect(screen.getByText('Removed')).toBeInTheDocument()
     // Latest signal from the DTO (the known categorical value).

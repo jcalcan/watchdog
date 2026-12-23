@@ -12,11 +12,11 @@ interface DeviceCardProps {
 }
 
 function batteryLabel(percent: number | null): string {
-  return percent == null ? '—' : `${percent}%`
+  return percent == null ? 'Not reported' : `${percent}%`
 }
 
 function signalLabel(value: string | null | undefined): string {
-  return value == null || value === '' ? '—' : value
+  return value == null || value === '' ? 'Not reported' : value
 }
 
 /**

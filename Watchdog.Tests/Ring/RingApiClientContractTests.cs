@@ -538,6 +538,9 @@ public class RingApiClientContractTests
             ("""{"data":{"attributes":{"online":true,"battery_status":{"level":77},"signal_strength":{"value":"fair"}}}}""", 77, "fair", PowerType.Battery),
             ("""{"data":{"attributes":{"online":true,"battery_status":{"percentage":255},"signal_strength":{"rssi":-32}}}}""", null, "-32 dBm", PowerType.LinePowered),
             ("""{"data":{"attributes":{"online":true,"signal_strength":-45}}}""", null, "-45 dBm", PowerType.Unknown),
+            ("""{"data":{"attributes":{"online":true,"battery_percentage":64,"wifi_rssi":-51}}}""", 64, "-51 dBm", PowerType.Battery),
+            ("""{"data":{"attributes":{"online":true,"power_source":"mains","wifi_signal_strength":{"quality":"excellent"}}}}""", null, "excellent", PowerType.LinePowered),
+            ("""{"data":{"attributes":{"online":true,"battery_status":{"is_supported":false}}}}""", null, null!, PowerType.LinePowered),
         };
         foreach (var (body, battery, signal, power) in cases)
         {

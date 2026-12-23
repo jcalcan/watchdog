@@ -225,6 +225,8 @@ public sealed class RingApiClient : IRingApiClient
                     && inc.TryGetProperty("attributes", out var attrs))
                 {
                     includedById[cid.GetString()!] = attrs.Clone();
+                    var incType = inc.TryGetProperty("type", out var t) ? t.GetString() ?? "included" : "included";
+                    LogShapeDiagnostics($"discovery-{incType}", attrs, PowerFromAttributes(attrs));
                 }
             }
         }
@@ -259,6 +261,7 @@ public sealed class RingApiClient : IRingApiClient
 
                 // TODO(ring-docs): there is no documented device "kind" field
                 // (OH#19). Leave null; it is a Watchdog-derived value elsewhere.
+                LogShapeDiagnostics("discovery", d, power);
                 devices.Add(new RingDeviceDto(id, name, Kind: null, power));
             }
         }
@@ -284,12 +287,64 @@ public sealed class RingApiClient : IRingApiClient
 
     private static Watchdog.Core.Domain.PowerType PowerFromAttributes(JsonElement attrs)
     {
-        if (!attrs.TryGetProperty("battery_status", out var bs)
-            || bs.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        if (attrs.ValueKind != JsonValueKind.Object)
             return Watchdog.Core.Domain.PowerType.Unknown;
-        var (percent, proven) = ParseBatteryStatus(bs);
-        if (percent is not null) return Watchdog.Core.Domain.PowerType.Battery;
-        return proven;
+        // battery_status object/bare number is the documented shape.
+        if (attrs.TryGetProperty("battery_status", out var bs)
+            && bs.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+        {
+            var (percent, proven) = ParseBatteryStatus(bs);
+            if (percent is not null) return Watchdog.Core.Domain.PowerType.Battery;
+            if (proven != Watchdog.Core.Domain.PowerType.Unknown) return proven;
+        }
+        // Direct attribute variants seen in Ring-shaped payloads.
+        foreach (var field in new[] { "battery_percentage", "battery_level", "battery_percent", "charge_percentage" })
+        {
+            if (attrs.TryGetProperty(field, out var v) && TryRawPercent(v, out var raw))
+            {
+                if (raw == 255) return Watchdog.Core.Domain.PowerType.LinePowered;
+                if (raw is >= 0 and <= 100) return Watchdog.Core.Domain.PowerType.Battery;
+            }
+        }
+        foreach (var field in new[] { "power_source", "power_type", "power" })
+        {
+            if (attrs.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.String)
+            {
+                var text = v.GetString()!.ToLowerInvariant();
+                if (text.Contains("battery")) return Watchdog.Core.Domain.PowerType.Battery;
+                if (text.Contains("line") || text.Contains("mains") || text.Contains("wired") || text.Contains("ac"))
+                    return Watchdog.Core.Domain.PowerType.LinePowered;
+            }
+        }
+        if (attrs.TryGetProperty("is_battery_powered", out var ibp)
+            && ibp.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            return ibp.GetBoolean() ? Watchdog.Core.Domain.PowerType.Battery
+                : Watchdog.Core.Domain.PowerType.LinePowered;
+        // One level of nesting (status/capabilities embedded in attributes).
+        foreach (var prop in attrs.EnumerateObject())
+        {
+            if (prop.Value.ValueKind == JsonValueKind.Object
+                && (prop.Name.Contains("battery") || prop.Name.Contains("power")
+                    || prop.Name is "status" or "capabilities"))
+            {
+                var nested = PowerFromAttributes(prop.Value);
+                if (nested != Watchdog.Core.Domain.PowerType.Unknown) return nested;
+                var (_, proven) = ParseBatteryStatus(prop.Value);
+                if (proven != Watchdog.Core.Domain.PowerType.Unknown) return proven;
+            }
+        }
+        return Watchdog.Core.Domain.PowerType.Unknown;
+    }
+
+    private static bool TryRawPercent(JsonElement v, out int raw)
+    {
+        raw = 0;
+        if (v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d))
+        { raw = (int)Math.Round(d); return true; }
+        if (v.ValueKind == JsonValueKind.String
+            && double.TryParse(v.GetString(), out var parsed))
+        { raw = (int)Math.Round(parsed); return true; }
+        return false;
     }
 
     /// <summary>
@@ -302,23 +357,27 @@ public sealed class RingApiClient : IRingApiClient
     {
         int? raw = null;
         bool? supported = null;
-        if (bs.ValueKind == JsonValueKind.Number && bs.TryGetInt32(out var bare))
+        if (TryRawPercent(bs, out var bare))
         {
             raw = bare;
         }
         else if (bs.ValueKind == JsonValueKind.Object)
         {
-            foreach (var field in new[] { "percentage", "level", "value", "percent" })
+            foreach (var field in new[]
+            {
+                "percentage", "level", "value", "percent", "battery_percentage",
+                "battery_level", "charge_percentage", "remaining_percentage",
+            })
             {
                 if (!bs.TryGetProperty(field, out var v)) continue;
-                if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var num)) raw = num;
-                else if (v.ValueKind == JsonValueKind.String
-                    && int.TryParse(v.GetString(), out var parsed)) raw = parsed;
-                if (raw is not null) break;
+                if (TryRawPercent(v, out var num)) { raw = num; break; }
             }
-            if (bs.TryGetProperty("supported", out var sup)
-                && sup.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                supported = sup.GetBoolean();
+            foreach (var field in new[] { "supported", "is_supported", "available", "present" })
+            {
+                if (bs.TryGetProperty(field, out var sup)
+                    && sup.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                { supported = sup.GetBoolean(); break; }
+            }
         }
 
         if (raw == 255) return (null, Watchdog.Core.Domain.PowerType.LinePowered);
@@ -329,20 +388,46 @@ public sealed class RingApiClient : IRingApiClient
     }
 
     /// <summary>
-    /// signal_strength variants: qualitative string, bare RSSI number, or an
-    /// object carrying value/category/rssi. Kept as text; never invented.
+    /// signal variants: qualitative string, bare RSSI number, or an object
+    /// carrying value/category/rssi, under several field names. Text only;
+    /// never invented.
     /// </summary>
     private static string? ParseSignal(JsonElement attrs)
     {
-        if (!attrs.TryGetProperty("signal_strength", out var ss)
-            || ss.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
-            return null;
-        if (ss.ValueKind == JsonValueKind.String) return ss.GetString();
+        if (attrs.ValueKind != JsonValueKind.Object) return null;
+        foreach (var field in new[]
+        {
+            "signal_strength", "wifi_signal_strength", "signal", "rssi",
+            "wifi_rssi", "signal_quality", "wireless_signal_strength",
+        })
+        {
+            if (!attrs.TryGetProperty(field, out var ss)
+                || ss.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+                continue;
+            var parsed = ParseSignalValue(ss);
+            if (parsed is not null) return parsed;
+        }
+        foreach (var prop in attrs.EnumerateObject())
+        {
+            if (prop.Value.ValueKind == JsonValueKind.Object
+                && prop.Name is "status" or "capabilities" or "wifi" or "wireless")
+            {
+                var nested = ParseSignal(prop.Value);
+                if (nested is not null) return nested;
+            }
+        }
+        return null;
+    }
+
+    private static string? ParseSignalValue(JsonElement ss)
+    {
+        if (ss.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(ss.GetString())) return ss.GetString();
         if (ss.ValueKind == JsonValueKind.Number && ss.TryGetInt32(out var rssi))
             return $"{rssi} dBm";
         if (ss.ValueKind == JsonValueKind.Object)
         {
-            foreach (var field in new[] { "value", "category", "label" })
+            foreach (var field in new[] { "value", "category", "label", "quality", "strength" })
             {
                 if (!ss.TryGetProperty(field, out var v)) continue;
                 if (v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString()))
@@ -350,11 +435,54 @@ public sealed class RingApiClient : IRingApiClient
                 if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var num))
                     return $"{num} dBm";
             }
-            if (ss.TryGetProperty("rssi", out var r) && r.ValueKind == JsonValueKind.Number
-                && r.TryGetInt32(out var rssiValue))
-                return $"{rssiValue} dBm";
+            foreach (var field in new[] { "rssi", "dbm", "wifi_rssi" })
+            {
+                if (ss.TryGetProperty(field, out var r) && r.ValueKind == JsonValueKind.Number
+                    && r.TryGetInt32(out var rssiValue))
+                    return $"{rssiValue} dBm";
+            }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Safe shape diagnostics: field NAMES and JSON kinds only, never values,
+    /// ids, names, or secrets. Lets us learn Ring's actual battery/signal
+    /// payload variants from staging logs without leaking device data.
+    /// </summary>
+    private void LogShapeDiagnostics(string source, JsonElement node, Watchdog.Core.Domain.PowerType power)
+    {
+        try
+        {
+            _logger.LogInformation(
+                "Ring {Source} shape: attrs=[{AttrKeys}] battery={BatteryShape} signal={SignalShape} power={Power}",
+                source, ShapeKeys(node), FieldShape(node, "battery"), FieldShape(node, "signal"), power);
+        }
+        catch { /* diagnostics must never break discovery/health */ }
+    }
+
+    private static string ShapeKeys(JsonElement node)
+    {
+        var attrs = node.ValueKind == JsonValueKind.Object
+            && node.TryGetProperty("attributes", out var a) ? a : node;
+        if (attrs.ValueKind != JsonValueKind.Object) return attrs.ValueKind.ToString();
+        return string.Join(",", attrs.EnumerateObject().Select(p => p.Name).OrderBy(n => n));
+    }
+
+    private static string FieldShape(JsonElement node, string needle)
+    {
+        var attrs = node.ValueKind == JsonValueKind.Object
+            && node.TryGetProperty("attributes", out var a) ? a : node;
+        if (attrs.ValueKind != JsonValueKind.Object) return "absent";
+        foreach (var prop in attrs.EnumerateObject())
+        {
+            if (!prop.Name.Contains(needle) && !prop.Name.Contains("power") && !prop.Name.Contains("rssi"))
+                continue;
+            if (prop.Value.ValueKind == JsonValueKind.Object)
+                return $"{prop.Name}:object[{string.Join(",", prop.Value.EnumerateObject().Select(p => $"{p.Name}:{p.Value.ValueKind}"))}]";
+            return $"{prop.Name}:{prop.Value.ValueKind}";
+        }
+        return "absent";
     }
 
     // Ring cite: device_discovery/status.md — GET {api}/v1/devices/{id}/status,
@@ -376,8 +504,19 @@ public sealed class RingApiClient : IRingApiClient
         var power = Watchdog.Core.Domain.PowerType.Unknown;
         if (attrs.TryGetProperty("battery_status", out var bs))
             (battery, power) = ParseBatteryStatus(bs);
+        if (power == Watchdog.Core.Domain.PowerType.Unknown)
+            power = PowerFromAttributes(attrs);
+        if (battery is null && power == Watchdog.Core.Domain.PowerType.Battery)
+        {
+            foreach (var field in new[] { "battery_percentage", "battery_level", "battery_percent" })
+            {
+                if (attrs.TryGetProperty(field, out var v) && TryRawPercent(v, out var raw)
+                    && raw is >= 0 and <= 100) { battery = raw; break; }
+            }
+        }
 
         var signal = ParseSignal(attrs);
+        LogShapeDiagnostics("health", attrs, power);
 
         // reported_at: a never-reported device returns the 1970 epoch; treat that
         // as "no real time" (null), not a real sample time.

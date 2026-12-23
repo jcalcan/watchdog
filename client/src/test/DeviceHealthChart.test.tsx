@@ -43,7 +43,21 @@ describe('DeviceHealthChart signal + battery honesty', () => {
     render(
       <DeviceHealthChart deviceId="d1" deviceName="Front Door" powerType={PowerType.Unknown} onSessionExpired={() => {}} />,
     )
-    expect(await screen.findByText(/battery level not reported yet/i)).toBeInTheDocument()
+    expect(await screen.findByText(/battery level not reported by ring yet/i)).toBeInTheDocument()
+    expect(screen.queryByText(/line-powered/i)).not.toBeInTheDocument()
+  })
+
+  it('battery-power device with no reading says not reported by Ring, never line-powered', async () => {
+    const history: DeviceHistory = {
+      battery: [],
+      online: [{ sampledAt: '2026-12-23T00:00:00Z', online: true }],
+      signal: [],
+    }
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse(history)) as unknown as typeof fetch
+    render(
+      <DeviceHealthChart deviceId="d1" deviceName="Front Door" powerType={PowerType.Battery} onSessionExpired={() => {}} />,
+    )
+    expect(await screen.findByText(/battery level not reported by ring yet/i)).toBeInTheDocument()
     expect(screen.queryByText(/line-powered/i)).not.toBeInTheDocument()
   })
 

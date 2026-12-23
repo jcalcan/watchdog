@@ -67,7 +67,12 @@ function App() {
   // Devices lifted from Home/Devices so Vault filters and Settings can use them.
   const [devices, setDevices] = useState<Device[] | null>(null)
 
-  const handleDevicesChange = useCallback((d: Device[]) => setDevices(d), [])
+  const handleDevicesChange = useCallback((d: Device[]) => {
+    setDevices(d)
+    // Keep the selected device in sync with the refreshed list so the health
+    // chart and the device card always read the same proven power type.
+    setSelectedDevice((prev) => (prev ? d.find((x) => x.id === prev.id) ?? prev : prev))
+  }, [])
 
   const handleSessionExpired = useCallback(() => {
     setSelectedDevice(null)
@@ -185,6 +190,9 @@ function App() {
   }
 
   const head = TAB_TITLES[tab]
+  const currentSelectedDevice = selectedDevice
+    ? devices?.find((d) => d.id === selectedDevice.id) ?? selectedDevice
+    : null
 
   return (
     <AppShell
@@ -224,7 +232,7 @@ function App() {
                 <h2>Devices</h2>
               </div>
               <DeviceList
-                selectedDeviceId={selectedDevice?.id ?? null}
+                selectedDeviceId={currentSelectedDevice?.id ?? null}
                 onSelect={setSelectedDevice}
                 onSessionExpired={handleSessionExpired}
                 linkState={linkState}
@@ -233,11 +241,11 @@ function App() {
             </section>
 
             <section className="wd-card wd-health" aria-label="Health history">
-              {selectedDevice ? (
+              {currentSelectedDevice ? (
                 <DeviceHealthChart
-                  deviceId={selectedDevice.id}
-                  deviceName={selectedDevice.name}
-                  powerType={selectedDevice.powerType}
+                  deviceId={currentSelectedDevice.id}
+                  deviceName={currentSelectedDevice.name}
+                  powerType={currentSelectedDevice.powerType}
                   onSessionExpired={handleSessionExpired}
                 />
               ) : (
