@@ -72,6 +72,14 @@ describe('DeviceList (R2/R3)', () => {
     expect(screen.getByText('offline')).toBeInTheDocument()
   })
 
+  it('shows honest checking state for a newly discovered device', async () => {
+    const pending = { ...batteryDevice, lastOnlineState: null, latestBatteryPercent: null, latestSignalStrength: null, latestSampledAt: null }
+    globalThis.fetch = vi.fn().mockResolvedValue(jsonResponse([pending])) as unknown as typeof fetch
+    render(<DeviceList selectedDeviceId={null} onSelect={() => {}} onSessionExpired={() => {}} />)
+    expect(await screen.findByText('checking health')).toBeInTheDocument()
+    expect(screen.getAllByText('checking…')).toHaveLength(2)
+  })
+
   it('shows the empty state when there are no devices', async () => {
     globalThis.fetch = vi
       .fn()

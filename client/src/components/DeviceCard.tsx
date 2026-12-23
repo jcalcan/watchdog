@@ -27,9 +27,9 @@ function signalLabel(value: string | null | undefined): string {
  */
 export function DeviceCard({ device, selected, onSelect }: DeviceCardProps) {
   const online = device.lastOnlineState
-  const tone = online == null ? 'neutral' : online ? 'ok' : 'danger'
-  const onlineText = online == null ? 'unknown' : online ? 'online' : 'offline'
   const removed = isRemoved(device)
+  const tone = online == null ? 'neutral' : online ? 'ok' : 'danger'
+  const onlineText = online == null ? (removed ? 'unknown' : 'checking health') : online ? 'online' : 'offline'
 
   return (
     <button
@@ -53,11 +53,11 @@ export function DeviceCard({ device, selected, onSelect }: DeviceCardProps) {
       <dl className="wd-device-card-stats">
         <div>
           <dt>Battery</dt>
-          <dd>{batteryLabel(device.latestBatteryPercent)}</dd>
+          <dd>{!removed && device.latestSampledAt == null ? 'checking…' : batteryLabel(device.latestBatteryPercent)}</dd>
         </div>
         <div>
           <dt>Signal</dt>
-          <dd>{signalLabel(device.latestSignalStrength)}</dd>
+          <dd>{!removed && device.latestSampledAt == null ? 'checking…' : signalLabel(device.latestSignalStrength)}</dd>
         </div>
         <div>
           <dt>Power</dt>

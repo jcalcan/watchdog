@@ -167,6 +167,7 @@ export function HomeDashboard({
   const active = data.devices.filter((d) => !isRemoved(d))
   const online = active.filter((d) => d.lastOnlineState === true).length
   const offline = active.filter((d) => d.lastOnlineState === false).length
+  const checking = active.filter((d) => d.lastOnlineState == null).length
   const needsAttention =
     data.health.length > 0 ||
     offline > 0 ||
@@ -192,7 +193,7 @@ export function HomeDashboard({
           <strong>
             {active.length === 0
               ? 'No devices yet'
-              : `${online} device${online === 1 ? '' : 's'} online`}
+              : `${online} device${online === 1 ? '' : 's'} online${checking ? `, ${checking} checking` : ''}`}
           </strong>
           <span className="wd-home-status-sub">
             <Icon name="clock" size={15} />
@@ -234,9 +235,11 @@ export function HomeDashboard({
           detail={
             active.length === 0
               ? 'None linked'
-              : online === active.length
-                ? `${online} online`
-                : `${online} of ${active.length} online`
+              : checking
+                ? `${online} online, ${checking} checking`
+                : online === active.length
+                  ? `${online} online`
+                  : `${online} of ${active.length} online`
           }
           onClick={() => onNavigate('devices')}
         />
