@@ -398,7 +398,8 @@ public sealed class EfDashboardQueries : IDashboardQueries
             .Where(i => filter.From is null || i.StartedAt >= filter.From.Value)
             .Where(i => filter.To is null || i.StartedAt <= filter.To.Value)
             .Where(i => MatchesSearch(i.Alerts, filter.Search))
-            .OrderByDescending(i => i.StartedAt)
+            .OrderByDescending(i => i.EndedAt)
+            .ThenByDescending(i => i.StartedAt)
             .Take(Math.Clamp(filter.Limit, 1, DashboardLimits.MaxIncidents))
             .Select(i =>
             {

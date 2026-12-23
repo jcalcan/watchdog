@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   fetchAlerts,
   fetchDevices,
@@ -107,51 +107,76 @@ export function HomeDashboard({
   const [data, setData] = useState<HomeData | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
+  const loadingRef = useRef(false)
+  const load = useCallback(async () => {
+    if (loadingRef.current) return
+    loadingRef.current = true
     const controller = new AbortController()
     const { signal } = controller
-    ;(async () => {
-      try {
-        const [devices, alertPage, health, incidents] = await Promise.all([
-          fetchDevices(signal),
-          fetchAlerts({ limit: 50 }, signal),
-          fetchHealthAttention(signal).catch((err: unknown) => {
+    try {
+      const [devices, alertPage, health, incidents] = await Promise.all([
+        fetchDevices(signal),
+        fetchAlerts({ limit: 50 }, signal),
+        fetchHealthAttention(signal).catch((err: unknown) => {
+          if (isSessionExpired(err)) throw err
+          return [] as HealthRow[]
+        }),
+        fetchIncidents({ limit: 100 }, signal),
+      ])
+      onDevicesChange?.(devices)
+      // Latest = newest activity across ALL household devices, grouped.
+      // Sort defensively by endedAt so a group with the newest alert wins
+      // even if the API order changes.
+      const sorted = [...incidents].sort(
+        (a, b) =>
+          new Date(b.endedAt).getTime() - new Date(a.endedAt).getTime() ||
+          new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime(),
+      )
+      let latestDetail: IncidentDetail | null = null
+      if (sorted.length > 0) {
+        latestDetail = await fetchIncidentDetail(sorted[0].groupId, signal).catch(
+          (err: unknown) => {
             if (isSessionExpired(err)) throw err
-            return [] as HealthRow[]
-          }),
-          fetchIncidents({ limit: 100 }, signal),
-        ])
-        if (signal.aborted) return
-        onDevicesChange?.(devices)
-        let latestDetail: IncidentDetail | null = null
-        if (incidents.length > 0) {
-          latestDetail = await fetchIncidentDetail(incidents[0].groupId, signal).catch(
-            (err: unknown) => {
-              if (isSessionExpired(err)) throw err
-              return null
-            },
-          )
-        }
-        if (signal.aborted) return
-        const now = new Date()
-        setData({
-          devices,
-          alertsToday: alertPage.alerts.filter((a) => isToday(a.createdAt, now)).length,
-          lastAlertAt: alertPage.alerts[0]?.createdAt ?? null,
-          health,
-          incidents,
-          latestDetail,
-        })
-      } catch (err: unknown) {
-        if (signal.aborted) return
-        if (isSessionExpired(err)) onSessionExpired()
-        else setError(err instanceof Error ? err.message : 'Could not load your home summary.')
+            return null
+          },
+        )
       }
-    })()
-    return () => controller.abort()
+      const now = new Date()
+      setData({
+        devices,
+        alertsToday: alertPage.alerts.filter((a) => isToday(a.createdAt, now)).length,
+        lastAlertAt: alertPage.alerts[0]?.createdAt ?? null,
+        health,
+        incidents: sorted,
+        latestDetail,
+      })
+      setError(null)
+    } catch (err: unknown) {
+      if (isSessionExpired(err)) onSessionExpired()
+      else setError(err instanceof Error ? err.message : 'Could not load your home summary.')
+    } finally {
+      loadingRef.current = false
+    }
     // onDevicesChange is a stable parent callback.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onSessionExpired])
+
+  useEffect(() => {
+    void load()
+    // A push/new alert while Home stays open must update Latest incident:
+    // refetch on focus/visibility return and every 30s while visible.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void load()
+    }
+    const timer = window.setInterval(onVisible, 30000)
+    window.addEventListener('focus', onVisible)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('focus', onVisible)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [load])
 
   if (error) {
     return (
