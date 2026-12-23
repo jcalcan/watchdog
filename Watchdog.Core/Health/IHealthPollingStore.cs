@@ -15,6 +15,12 @@ public interface IHealthPollingStore
     /// </summary>
     Task<IReadOnlyList<RingAccountLink>> GetLiveLinksAsync(CancellationToken cancellationToken = default);
 
+    Task<RingAccountLink?> GetLiveLinkAsync(Guid householdId, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyCollection<Guid>> GetFreshSampledDeviceIdsAsync(
+        IReadOnlyCollection<Guid> deviceIds, DateTimeOffset sampledAfter,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Returns the devices for a household.</summary>
     Task<IReadOnlyList<Device>> GetDevicesAsync(Guid householdId, CancellationToken cancellationToken = default);
 

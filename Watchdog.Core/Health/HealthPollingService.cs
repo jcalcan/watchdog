@@ -49,100 +49,107 @@ public sealed class HealthPollingService
     {
         var links = await _store.GetLiveLinksAsync(cancellationToken);
         var written = 0;
-
         foreach (var link in links)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            written += await PollLinkAsync(link, onlyMissingOrStale: false, cancellationToken);
+        }
+        _logger.LogInformation("Health poll cycle wrote {Count} samples", written);
+        return written;
+    }
 
-            string accessToken;
-            try
-            {
-                accessToken = await _linking.EnsureValidAccessTokenAsync(link.Id, cancellationToken);
-            }
-            catch (NeedsRelinkException)
-            {
-                // Refresh definitively rejected: the link now needs re-linking. Skip
-                // it this cycle; the UI surfaces needs_relink. Not a hard error.
-                _logger.LogWarning("Skipping poll: link needs relink.");
-                continue;
-            }
-            catch (TransientLinkException)
-            {
-                // Temporary Ring/network/refresh failure: the link is still healthy.
-                // Skip this cycle and try again next tick; never downgrade the link.
-                _logger.LogWarning("Skipping poll: transient Ring/refresh failure.");
-                continue;
-            }
-            catch (ConfigurationLinkException)
-            {
-                // Server-side request/config error (e.g. 406): retrying won't help
-                // and the link is NOT downgraded. The service-level log already
-                // captured the safe diagnostics; skip this cycle.
-                _logger.LogWarning("Skipping poll: Ring token request configuration error.");
-                continue;
-            }
+    /// <summary>
+    /// Immediate bounded poll after discovery/Refresh. Only devices with no
+    /// sample or a sample older than five minutes are polled, so a newly shared
+    /// device gets health now and repeated Refresh clicks do not duplicate
+    /// samples or transition alerts.
+    /// </summary>
+    public async Task<int> PollHouseholdAsync(
+        Guid householdId, CancellationToken cancellationToken = default)
+    {
+        var link = await _store.GetLiveLinkAsync(householdId, cancellationToken);
+        if (link is null) return 0;
+        var written = await PollLinkAsync(link, onlyMissingOrStale: true, cancellationToken);
+        _logger.LogInformation("Immediate health poll wrote {Count} samples", written);
+        return written;
+    }
 
-            // Live links are claimed, so HouseholdId is set; guard defensively.
-            if (link.HouseholdId is null)
-            {
-                continue;
-            }
-            var devices = await _store.GetDevicesAsync(link.HouseholdId.Value, cancellationToken);
-            foreach (var device in devices)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                // Skip devices removed from the Ring account (removed_at set): no
-                // point polling a device that is gone.
-                if (device.RemovedAt is not null)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    var health = await _ring.GetDeviceHealthAsync(accessToken, device.RingDeviceId, cancellationToken);
-                    var sampledAt = _clock.UtcNow;
-                    _store.AddHealthSample(new HealthSample
-                    {
-                        Id = Guid.NewGuid(),
-                        DeviceId = device.Id,
-                        SampledAt = sampledAt,
-                        OnlineState = health.OnlineState,
-                        BatteryPercent = health.BatteryPercent,     // 255/absent already normalized to null
-                        SignalStrength = health.SignalStrength,     // text until OH#25
-                        EventTimeUtc = health.ReportedAt,           // null for never-reported epoch
-                        Source = HealthSampleSource.Poll,
-                    });
-                    written++;
-
-                    // Reflect the freshest reading on the device too.
-                    device.LastOnlineState = health.OnlineState;
-                    device.LastSeenAt = sampledAt;
-
-                    // Health Guardian: detect condition transitions from this
-                    // reading. Honest data only — the DTO already normalizes the
-                    // battery sentinel / absent battery / epoch to null.
-                    await _detector.ApplyAsync(
-                        link.HouseholdId.Value,
-                        new HealthReading(device.Id, health.OnlineState, health.BatteryPercent, health.SignalStrength, sampledAt),
-                        cancellationToken);
-                }
-                catch (RingRateLimitedException ex)
-                {
-                    // 429: respect the rate limit. Stop polling this household's
-                    // remaining devices this cycle rather than hammering the API.
-                    _logger.LogWarning(
-                        "Rate limited polling household {HouseholdId}; backing off (retry-after {RetryAfter})",
-                        link.HouseholdId, ex.RetryAfter);
-                    break;
-                }
-            }
-
-            await _store.SaveChangesAsync(cancellationToken);
+    private async Task<int> PollLinkAsync(
+        RingAccountLink link, bool onlyMissingOrStale, CancellationToken cancellationToken)
+    {
+        string accessToken;
+        try
+        {
+            accessToken = await _linking.EnsureValidAccessTokenAsync(link.Id, cancellationToken);
+        }
+        catch (NeedsRelinkException)
+        {
+            _logger.LogWarning("Skipping poll: link needs relink.");
+            return 0;
+        }
+        catch (TransientLinkException)
+        {
+            _logger.LogWarning("Skipping poll: transient Ring/refresh failure.");
+            return 0;
+        }
+        catch (ConfigurationLinkException)
+        {
+            _logger.LogWarning("Skipping poll: Ring token request configuration error.");
+            return 0;
         }
 
-        _logger.LogInformation("Health poll cycle wrote {Count} samples", written);
+        if (link.HouseholdId is null) return 0;
+        var householdId = link.HouseholdId.Value;
+        var devices = (await _store.GetDevicesAsync(householdId, cancellationToken))
+            .Where(d => d.RemovedAt is null)
+            .Take(100)
+            .ToList();
+        if (onlyMissingOrStale && devices.Count > 0)
+        {
+            var cutoff = _clock.UtcNow.AddMinutes(-5);
+            var fresh = await _store.GetFreshSampledDeviceIdsAsync(
+                devices.Select(d => d.Id).ToList(), cutoff, cancellationToken);
+            devices = devices.Where(d => !fresh.Contains(d.Id)).ToList();
+        }
+
+        var written = 0;
+        foreach (var device in devices)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var health = await _ring.GetDeviceHealthAsync(
+                    accessToken, device.RingDeviceId, cancellationToken);
+                var sampledAt = _clock.UtcNow;
+                _store.AddHealthSample(new HealthSample
+                {
+                    Id = Guid.NewGuid(),
+                    DeviceId = device.Id,
+                    SampledAt = sampledAt,
+                    OnlineState = health.OnlineState,
+                    BatteryPercent = health.BatteryPercent,
+                    SignalStrength = health.SignalStrength,
+                    EventTimeUtc = health.ReportedAt,
+                    Source = HealthSampleSource.Poll,
+                });
+                written++;
+                device.LastOnlineState = health.OnlineState;
+                device.LastSeenAt = sampledAt;
+                await _detector.ApplyAsync(
+                    householdId,
+                    new HealthReading(device.Id, health.OnlineState,
+                        health.BatteryPercent, health.SignalStrength, sampledAt),
+                    cancellationToken);
+            }
+            catch (RingRateLimitedException ex)
+            {
+                _logger.LogWarning(
+                    "Rate limited polling household; backing off (retry-after {RetryAfter})",
+                    ex.RetryAfter);
+                break;
+            }
+        }
+        await _store.SaveChangesAsync(cancellationToken);
         return written;
     }
 }

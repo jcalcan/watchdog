@@ -168,6 +168,23 @@ public class HealthPollingServiceTests
         Assert.Equal(0, await poller.RunPollCycleAsync());
     }
 
+    [Fact]
+    public async Task Immediate_household_poll_fills_new_device_and_repeat_is_idempotent()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(DateTimeOffset.Parse("2026-12-23T17:00:00Z"));
+        var ring = new FakeRingApiClient(clock);
+        ring.Devices = new() { new("dev-door", "Front Door", "doorbell", PowerType.Battery) };
+        ring.HealthByDevice["dev-door"] = new RingDeviceHealthDto(true, 91, "good", clock.UtcNow);
+        var (poller, householdId) = await SetupAsync(db, clock, ring);
+
+        Assert.Equal(1, await poller.PollHouseholdAsync(householdId));
+        Assert.Equal(0, await poller.PollHouseholdAsync(householdId));
+        Assert.Single(db.HealthSamples.ToList());
+        Assert.True(db.Devices.Single().LastOnlineState);
+    }
+
     /// <summary>
     /// Builds the poller with a claimed link + discovered devices for a household.
     /// </summary>

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Watchdog.Api.Auth;
 using Watchdog.Core.Discovery;
+using Watchdog.Core.Health;
 using Watchdog.Core.Linking;
 using Watchdog.Infrastructure.Persistence;
 
@@ -28,6 +29,7 @@ public sealed class RingAuthController : ControllerBase
 {
     private readonly AccountLinkingService _linking;
     private readonly DeviceDiscoveryService _discovery;
+    private readonly HealthPollingService _health;
     private readonly CurrentSession _current;
     private readonly WatchdogDbContext _db;
     private readonly ILogger<RingAuthController> _logger;
@@ -35,12 +37,14 @@ public sealed class RingAuthController : ControllerBase
     public RingAuthController(
         AccountLinkingService linking,
         DeviceDiscoveryService discovery,
+        HealthPollingService health,
         CurrentSession current,
         WatchdogDbContext db,
         ILogger<RingAuthController> logger)
     {
         _linking = linking;
         _discovery = discovery;
+        _health = health;
         _current = current;
         _db = db;
         _logger = logger;
@@ -150,6 +154,8 @@ public sealed class RingAuthController : ControllerBase
         {
             var count = await _discovery.DiscoverAsync(householdId, allowRecovery: false, cancellationToken);
             _logger.LogInformation("Discovery after claim found {Count} devices.", count);
+            var samples = await _health.PollHouseholdAsync(householdId, cancellationToken);
+            _logger.LogInformation("Immediate health poll after claim wrote {Count} samples.", samples);
         }
         catch (Exception ex)
         {

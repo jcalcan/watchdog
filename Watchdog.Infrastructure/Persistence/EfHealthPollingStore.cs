@@ -23,6 +23,29 @@ public sealed class EfHealthPollingStore : IHealthPollingStore
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<RingAccountLink?> GetLiveLinkAsync(
+        Guid householdId, CancellationToken cancellationToken = default) =>
+        await _db.RingAccountLinks.FirstOrDefaultAsync(
+            l => l.HouseholdId == householdId && l.ClaimStatus == ClaimStatus.Claimed
+                 && l.UnlinkedAt == null && !l.NeedsRelink, cancellationToken);
+
+    public async Task<IReadOnlyCollection<Guid>> GetFreshSampledDeviceIdsAsync(
+        IReadOnlyCollection<Guid> deviceIds, DateTimeOffset sampledAfter,
+        CancellationToken cancellationToken = default)
+    {
+        if (deviceIds.Count == 0) return Array.Empty<Guid>();
+        var fresh = new List<Guid>();
+        foreach (var deviceId in deviceIds)
+        {
+            var sampled = await _db.HealthSamples.AsNoTracking()
+                .Where(s => s.DeviceId == deviceId)
+                .Select(s => s.SampledAt)
+                .ToListAsync(cancellationToken);
+            if (sampled.Count > 0 && sampled.Max() >= sampledAfter) fresh.Add(deviceId);
+        }
+        return fresh;
+    }
+
     public async Task<IReadOnlyList<Device>> GetDevicesAsync(
         Guid householdId, CancellationToken cancellationToken = default)
     {

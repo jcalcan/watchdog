@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Watchdog.Api.Auth;
 using Watchdog.Core.Dashboard;
 using Watchdog.Core.Discovery;
+using Watchdog.Core.Health;
 using Watchdog.Core.Linking;
 
 namespace Watchdog.Api.Controllers;
@@ -21,17 +22,20 @@ public sealed class DevicesController : ControllerBase
 {
     private readonly IDashboardQueries _queries;
     private readonly DeviceDiscoveryService _discovery;
+    private readonly HealthPollingService _health;
     private readonly CurrentSession _current;
     private readonly ILogger<DevicesController> _logger;
 
     public DevicesController(
         IDashboardQueries queries,
         DeviceDiscoveryService discovery,
+        HealthPollingService health,
         CurrentSession current,
         ILogger<DevicesController> logger)
     {
         _queries = queries;
         _discovery = discovery;
+        _health = health;
         _current = current;
         _logger = logger;
     }
@@ -56,6 +60,7 @@ public sealed class DevicesController : ControllerBase
                 var count = await _discovery.DiscoverAsync(
                     _current.HouseholdId, allowRecovery: false, cancellationToken);
                 _logger.LogInformation("Dashboard auto-discovery found {Count} devices.", count);
+                await TryImmediateHealthPollAsync(cancellationToken);
                 devices = await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken);
             }
             catch (InvalidOperationException)
@@ -100,6 +105,7 @@ public sealed class DevicesController : ControllerBase
             var count = await _discovery.DiscoverAsync(
                 _current.HouseholdId, allowRecovery: true, cancellationToken);
             _logger.LogInformation("Manual refresh discovered {Count} devices.", count);
+            await TryImmediateHealthPollAsync(cancellationToken);
         }
         catch (NeedsRelinkException)
         {
@@ -139,6 +145,20 @@ public sealed class DevicesController : ControllerBase
 
         var devices = await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken);
         return Ok(devices);
+    }
+
+    private async Task TryImmediateHealthPollAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var samples = await _health.PollHouseholdAsync(_current.HouseholdId, cancellationToken);
+            _logger.LogInformation("Immediate health poll after discovery wrote {Count} samples.", samples);
+        }
+        catch (Exception ex)
+        {
+            // Discovery succeeded; health stays honestly pending until next poll.
+            _logger.LogWarning("Immediate health poll did not complete: {Message}", ex.Message);
+        }
     }
 
     private static bool HasActiveDevice(IReadOnlyList<DeviceView> devices) =>
