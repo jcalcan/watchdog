@@ -145,6 +145,7 @@ internal sealed class HealthNotificationConfiguration : IEntityTypeConfiguration
         builder.Property(n => n.Transition).HasColumnName("transition").HasConversion<int>();
         builder.Property(n => n.DedupeKey).HasColumnName("dedupe_key").HasMaxLength(128).IsRequired();
         builder.Property(n => n.OccurredAt).HasColumnName("occurred_at").AsUtcTimestamp(_isNpgsql);
+        builder.Property(n => n.ConditionSince).HasColumnName("condition_since").AsUtcTimestamp(_isNpgsql);
         builder.Property(n => n.Status).HasColumnName("status").HasConversion<int>();
         builder.Property(n => n.SuppressedReason).HasColumnName("suppressed_reason").HasMaxLength(64);
         builder.Property(n => n.SentAt).HasColumnName("sent_at").AsUtcTimestamp(_isNpgsql);

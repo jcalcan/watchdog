@@ -76,11 +76,42 @@ public static class HealthGuardian
         _ => HealthTransition.Reminder,
     };
 
+    /// <summary>Human-readable duration: "45 seconds", "1 minute", "2 hours 14 minutes", "3 days 4 hours".</summary>
+    public static string FormatDuration(TimeSpan duration)
+    {
+        if (duration < TimeSpan.Zero) duration = TimeSpan.Zero;
+        if (duration.TotalSeconds < 60)
+        {
+            var seconds = Math.Max(1, (int)Math.Round(duration.TotalSeconds));
+            return seconds == 1 ? "1 second" : $"{seconds} seconds";
+        }
+        if (duration.TotalMinutes < 60)
+        {
+            var minutes = (int)Math.Round(duration.TotalMinutes);
+            return minutes == 1 ? "1 minute" : $"{minutes} minutes";
+        }
+        if (duration.TotalHours < 24)
+        {
+            var hours = (int)duration.TotalHours;
+            var minutes = duration.Minutes;
+            var hourPart = hours == 1 ? "1 hour" : $"{hours} hours";
+            return minutes == 0 ? hourPart
+                : $"{hourPart} {(minutes == 1 ? "1 minute" : $"{minutes} minutes")}";
+        }
+        var days = (int)duration.TotalDays;
+        var restHours = duration.Hours;
+        var dayPart = days == 1 ? "1 day" : $"{days} days";
+        return restHours == 0 ? dayPart
+            : $"{dayPart} {(restHours == 1 ? "1 hour" : $"{restHours} hours")}";
+    }
+
     /// <summary>A short, safe human label for a transition (used in emails/UI).</summary>
-    public static string Label(HealthTransition transition, string deviceName) => transition switch
+    public static string Label(HealthTransition transition, string deviceName, TimeSpan? offlineDuration = null) => transition switch
     {
         HealthTransition.WentOffline => $"{deviceName} went offline",
-        HealthTransition.Recovered => $"{deviceName} is back online",
+        HealthTransition.Recovered => offlineDuration is { } d
+            ? $"{deviceName} is back online after {FormatDuration(d)} offline"
+            : $"{deviceName} is back online",
         HealthTransition.LowBattery => $"{deviceName} battery is low",
         HealthTransition.BatteryRecovered => $"{deviceName} battery recovered",
         HealthTransition.PoorSignal => $"{deviceName} signal is poor",

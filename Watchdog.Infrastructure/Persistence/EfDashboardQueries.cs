@@ -509,7 +509,11 @@ public sealed class EfDashboardQueries : IDashboardQueries
             var name = deviceNames.GetValueOrDefault(n.DeviceId, "Unknown device");
             timeline.Add(new IncidentTimelineEntry(
                 n.OccurredAt, "health_delivery",
-                HealthGuardian.Label(n.Transition, name),
+                HealthGuardian.Label(n.Transition, name,
+                    n.Transition == HealthTransition.Recovered
+                    && n.ConditionSince is { } since && n.OccurredAt >= since
+                        ? n.OccurredAt - since
+                        : null),
                 DeliveryDetail(n.Status.ToString(), n.SuppressedReason, n.SentAt), name));
         }
 

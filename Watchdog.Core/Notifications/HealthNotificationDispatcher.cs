@@ -157,7 +157,13 @@ public sealed class HealthNotificationDispatcher
         }
 
         var deviceName = await _store.GetDeviceNameAsync(notification.DeviceId, cancellationToken) ?? "A device";
-        var label = HealthGuardian.Label(notification.Transition, deviceName);
+        // "Back online after 2 hours 14 minutes offline" when the offline
+        // start was captured at enqueue; plain label for older rows.
+        var offlineDuration = notification.Transition == HealthTransition.Recovered
+            && notification.ConditionSince is { } since && notification.OccurredAt >= since
+            ? notification.OccurredAt - since
+            : (TimeSpan?)null;
+        var label = HealthGuardian.Label(notification.Transition, deviceName, offlineDuration);
 
         // Push channel first (idempotent enqueue); email remains fallback.
         var pushCovered = 0;
@@ -197,8 +203,14 @@ public sealed class HealthNotificationDispatcher
         }
 
         var subject = $"Watchdog health: {label}";
+        var durationDetail = offlineDuration is { } d && notification.ConditionSince is { } offlineSince
+            ? $"Offline since: {offlineSince:yyyy-MM-dd HH:mm} UTC\n" +
+              $"Back online: {notification.OccurredAt:yyyy-MM-dd HH:mm} UTC\n" +
+              $"Offline for: {HealthGuardian.FormatDuration(d)}\n\n"
+            : string.Empty;
         var body =
             $"{label}.\n\n" +
+            durationDetail +
             $"When: {notification.OccurredAt:yyyy-MM-dd HH:mm} UTC\n\n" +
             $"View device health in your dashboard: {_dashboardUrl}\n\n" +
             "You can change health alert settings (offline, low battery, poor signal, " +

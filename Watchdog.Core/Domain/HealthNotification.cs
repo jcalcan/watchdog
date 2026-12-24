@@ -47,6 +47,13 @@ public class HealthNotification
     /// <summary>The honest sample time the transition was observed at.</summary>
     public DateTimeOffset OccurredAt { get; set; }
 
+    /// <summary>
+    /// When the condition being recovered from began (recovery transitions
+    /// only), so "back online" can state how long the device was offline.
+    /// Captured at enqueue time: a later flap overwrites the condition row.
+    /// </summary>
+    public DateTimeOffset? ConditionSince { get; set; }
+
     public HealthNotificationStatus Status { get; set; } = HealthNotificationStatus.Pending;
 
     /// <summary>Safe suppression category (quiet_hours / device_muted / alert_disabled / no_recipient).</summary>

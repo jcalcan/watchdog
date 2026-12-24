@@ -18,6 +18,27 @@ public class HealthGuardianTests
     };
 
     [Fact]
+    public void Format_duration_is_human_readable()
+    {
+        Assert.Equal("45 seconds", HealthGuardian.FormatDuration(TimeSpan.FromSeconds(45)));
+        Assert.Equal("1 minute", HealthGuardian.FormatDuration(TimeSpan.FromSeconds(60)));
+        Assert.Equal("3 minutes", HealthGuardian.FormatDuration(TimeSpan.FromSeconds(180)));
+        Assert.Equal("1 hour", HealthGuardian.FormatDuration(TimeSpan.FromSeconds(3600)));
+        Assert.Equal("2 hours 14 minutes", HealthGuardian.FormatDuration(TimeSpan.FromSeconds(8040)));
+        Assert.Equal("3 days", HealthGuardian.FormatDuration(TimeSpan.FromSeconds(259200)));
+        Assert.Equal("3 days 4 hours", HealthGuardian.FormatDuration(TimeSpan.FromSeconds(273600)));
+    }
+
+    [Fact]
+    public void Recovered_label_includes_offline_duration_when_known()
+    {
+        Assert.Equal("Front Door is back online after 2 hours 14 minutes offline",
+            HealthGuardian.Label(HealthTransition.Recovered, "Front Door", TimeSpan.FromMinutes(134)));
+        Assert.Equal("Front Door is back online",
+            HealthGuardian.Label(HealthTransition.Recovered, "Front Door"));
+    }
+
+    [Fact]
     public void Offline_tracked_regardless_of_alert_toggle()
     {
         var reading = new HealthReading(Guid.NewGuid(), Online: false, null, null, At);

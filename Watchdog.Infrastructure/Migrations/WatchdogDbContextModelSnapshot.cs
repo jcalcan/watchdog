@@ -400,6 +400,10 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("attempt_count");
 
+                    b.Property<DateTimeOffset?>("ConditionSince")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("condition_since");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("created_at");

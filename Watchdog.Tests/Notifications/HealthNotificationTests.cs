@@ -56,6 +56,69 @@ public class HealthNotificationTests
     }
 
     [Fact]
+    public async Task Back_online_message_states_how_long_it_was_offline()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(T0);
+        var email = new CapturingEmailSender();
+        SeedHouseholdWithOwner(db, HouseholdA, "owner-a@example.com");
+        var device = SeedDevice(db, HouseholdA, "Front Door");
+        db.SaveChanges();
+
+        var detector = Detector(db);
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, true, null, null, T0));
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, false, null, null, T0.AddMinutes(1)));
+        // Duplicate offline polls/webhooks while down: no extra notifications.
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, false, null, null, T0.AddHours(1)));
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, true, null, null, T0.AddMinutes(1).AddHours(2).AddMinutes(14)));
+        // Duplicate online reading: no second back-online.
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, true, null, null, T0.AddHours(3)));
+
+        clock.Advance(TimeSpan.FromHours(4));
+        await Dispatcher(db, clock, email).RunOnceAsync();
+
+        Assert.Equal(2, email.Incidents.Count);
+        var back = email.Incidents.Single(i => i.Subject.Contains("back online"));
+        Assert.Contains("Front Door is back online after 2 hours 14 minutes offline", back.Subject);
+        Assert.Contains("Offline for: 2 hours 14 minutes", back.Body);
+    }
+
+    [Fact]
+    public async Task Flapping_device_sends_one_pair_not_a_stream()
+    {
+        var (connection, db) = SqliteDbContextFactory.Create();
+        using var _ = connection; using var __ = db;
+        var clock = new FakeClock(T0);
+        var email = new CapturingEmailSender();
+        SeedHouseholdWithOwner(db, HouseholdA, "owner-a@example.com");
+        var device = SeedDevice(db, HouseholdA, "Indoor Cam");
+        db.SaveChanges();
+
+        var detector = Detector(db);
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, true, null, null, T0));
+        // First cycle notifies; rapid bounces inside the flap window do not.
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, false, null, null, T0.AddMinutes(1)));
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, true, null, null, T0.AddMinutes(3)));
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, false, null, null, T0.AddMinutes(4)));
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, true, null, null, T0.AddMinutes(5)));
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, false, null, null, T0.AddMinutes(6)));
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, true, null, null, T0.AddMinutes(7)));
+
+        clock.Advance(TimeSpan.FromMinutes(30));
+        await Dispatcher(db, clock, email).RunOnceAsync();
+        Assert.Equal(2, email.Incidents.Count);
+
+        // Stable online past the flap window: the next outage notifies again.
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, false, null, null, T0.AddMinutes(20)));
+        await detector.ApplyAsync(HouseholdA, new HealthReading(device, true, null, null, T0.AddMinutes(35)));
+        clock.Advance(TimeSpan.FromMinutes(30));
+        await Dispatcher(db, clock, email).RunOnceAsync();
+        Assert.Equal(4, email.Incidents.Count);
+        Assert.Contains(email.Incidents, i => i.Subject.Contains("back online after 15 minutes offline"));
+    }
+
+    [Fact]
     public async Task Low_battery_crossing_and_recovery()
     {
         var (connection, db) = SqliteDbContextFactory.Create();

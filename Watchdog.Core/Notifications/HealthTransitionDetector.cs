@@ -31,6 +31,15 @@ public sealed class HealthTransitionDetector
     };
 
     /// <summary>
+    /// Flap guard: a condition that re-enters within this window of resolving
+    /// is treated as the same incident flapping, not a new one. The state
+    /// still tracks (dashboard stays honest) but neither the re-enter nor its
+    /// recovery notifies, so a bouncing device sends one pair, not a stream.
+    /// A reminder can still fire if it stays active past the reminder interval.
+    /// </summary>
+    internal static readonly TimeSpan FlapWindow = TimeSpan.FromMinutes(10);
+
+    /// <summary>
     /// Processes one reading for a device in a household. Reads the household's
     /// preferences, classifies the reading honestly, and for each condition kind
     /// records the enter/recover transition when it flips, updating the condition
@@ -87,10 +96,24 @@ public sealed class HealthTransitionDetector
 
             if (nowActive && !wasActive)
             {
-                // Entering the condition.
+                // Entering the condition. Flapping = re-entered soon after the
+                // last recovery; suppress this cycle's pair of notifications.
+                var flapping = row?.ResolvedAt is { } resolvedAt
+                    && reading.SampledAt - resolvedAt < FlapWindow;
                 row = Upsert(row, householdId, reading.DeviceId, kind, active: true, reading.SampledAt);
                 row.Since = reading.SampledAt;
                 row.ResolvedAt = null;
+                if (flapping)
+                {
+                    // Null LastNotifiedAt marks this cycle un-notified, so the
+                    // matching recovery stays silent too (reminder anchor
+                    // falls back to Since if it persists).
+                    row.LastNotifiedAt = null;
+                    await _store.UpsertConditionAsync(row, cancellationToken);
+                    _logger.LogInformation(
+                        "Health condition re-entered within flap window (kind={Kind}); notifications suppressed for this cycle.", kind);
+                    continue;
+                }
                 await _store.UpsertConditionAsync(row, cancellationToken);
                 if (await EnqueueAsync(householdId, reading.DeviceId, kind,
                         HealthGuardian.EnterTransition(kind), reading.SampledAt, cancellationToken))
@@ -102,14 +125,25 @@ public sealed class HealthTransitionDetector
             }
             else if (!nowActive && wasActive)
             {
-                // Recovering from the condition.
-                row!.Active = false;
+                // Recovering from the condition. Capture how long it lasted
+                // BEFORE the row can be overwritten by a later flap.
+                var since = row!.Since;
+                var cycleNotified = row.LastNotifiedAt is not null;
+                row.Active = false;
                 row.ResolvedAt = reading.SampledAt;
                 row.LastSampleAt = reading.SampledAt;
                 await _store.UpsertConditionAsync(row, cancellationToken);
-                if (await EnqueueAsync(householdId, reading.DeviceId, kind,
-                        HealthGuardian.RecoverTransition(kind), reading.SampledAt, cancellationToken))
+                if (!cycleNotified)
                 {
+                    // Enter was flap-suppressed; keep the pair silent.
+                    continue;
+                }
+                if (await EnqueueAsync(householdId, reading.DeviceId, kind,
+                        HealthGuardian.RecoverTransition(kind), reading.SampledAt, cancellationToken,
+                        conditionSince: since))
+                {
+                    row.LastNotifiedAt = reading.SampledAt;
+                    await _store.UpsertConditionAsync(row, cancellationToken);
                     enqueued++;
                 }
             }
@@ -146,7 +180,8 @@ public sealed class HealthTransitionDetector
 
     private async Task<bool> EnqueueAsync(
         Guid householdId, Guid deviceId, HealthConditionKind kind, HealthTransition transition,
-        DateTimeOffset occurredAt, CancellationToken cancellationToken)
+        DateTimeOffset occurredAt, CancellationToken cancellationToken,
+        DateTimeOffset? conditionSince = null)
     {
         return await _store.TryEnqueueHealthNotificationAsync(new HealthNotification
         {
@@ -157,6 +192,7 @@ public sealed class HealthTransitionDetector
             Transition = transition,
             DedupeKey = HealthGuardian.DedupeKey(deviceId, kind, transition, occurredAt),
             OccurredAt = occurredAt,
+            ConditionSince = conditionSince,
             Status = HealthNotificationStatus.Pending,
             CreatedAt = occurredAt,
         }, cancellationToken);
