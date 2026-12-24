@@ -618,9 +618,15 @@
 .wd-home { display: flex; flex-direction: column; gap: var(--wd-space-4); max-width: 760px; width: 100%; margin: 0 auto; }
 .wd-home-status {
   display: flex; align-items: center; gap: var(--wd-space-4);
+  width: 100%; text-align: left; font: inherit; cursor: pointer;
   background: var(--wd-surface); border: 1px solid var(--wd-border);
   border-radius: var(--wd-radius-lg); box-shadow: var(--wd-shadow);
   padding: var(--wd-space-4) var(--wd-space-5);
+}
+.wd-home-status:hover { border-color: var(--wd-border-strong); }
+.wd-home-status:active { transform: scale(0.995); }
+.wd-home-status:focus-visible {
+  outline: 3px solid var(--wd-accent); outline-offset: 2px;
 }
 .wd-home-status-icon {
   flex: none; width: 64px; height: 64px; border-radius: 50%;

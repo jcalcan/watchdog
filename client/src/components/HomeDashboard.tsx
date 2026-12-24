@@ -213,7 +213,12 @@ export function HomeDashboard({
 
   return (
     <div className="wd-home">
-      <section className="wd-home-status" aria-label="Home status">
+      <button
+        type="button"
+        className="wd-home-status"
+        onClick={() => onNavigate('devices')}
+        aria-label={`Devices: ${active.length === 0 ? 'No devices yet' : `${online} device${online === 1 ? '' : 's'} online${checking ? `, ${checking} checking` : ''}`}, ${needsAttention ? 'needs attention' : 'all quiet'}. Open Devices.`}
+      >
         <span className="wd-home-status-icon">
           <Icon name="home" size={30} />
         </span>
@@ -234,12 +239,12 @@ export function HomeDashboard({
           className={
             needsAttention ? 'wd-home-pill is-attention' : 'wd-home-pill is-quiet'
           }
-          role="status"
+          aria-hidden="true"
         >
-          <span className="wd-pill-dot" aria-hidden="true" />
+          <span className="wd-pill-dot" />
           {needsAttention ? 'Needs attention' : 'All quiet'}
         </span>
-      </section>
+      </button>
 
       <SnoozeBar devices={data.devices} onSessionExpired={onSessionExpired} variant="home" />
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import HomeDashboard from '../components/HomeDashboard'
 import { LinkState } from '../api/watchdog'
 
@@ -30,6 +30,35 @@ const detail = (groupId: string) => ({
 afterEach(() => vi.restoreAllMocks())
 
 describe('HomeDashboard latest incident', () => {
+  it('whole status card opens Devices', async () => {
+    const device = (id: string, name: string) => ({
+      id, name, kind: null, powerType: 2, lastOnlineState: true,
+      lastSeenAt: null, latestBatteryPercent: null, removedAt: null,
+      latestSignalStrength: null, latestSampledAt: null, attention: [],
+    })
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/api/devices')) return Promise.resolve(json([
+        device('d1', 'Backdoor'), device('d2', 'Indoor cam'), device('d3', 'Front Door'),
+      ]))
+      if (url.includes('/api/alerts')) return Promise.resolve(json({ alerts: [], nextCursor: null }))
+      if (url.includes('health-summary')) return Promise.resolve(json([]))
+      if (url.includes('/api/notifications/snoozes')) return Promise.resolve(json([]))
+      return Promise.resolve(json([]))
+    }) as unknown as typeof fetch
+    const onNavigate = vi.fn()
+    render(
+      <HomeDashboard linkState={LinkState.Claimed} onNavigate={onNavigate}
+        onViewReport={() => {}} onSessionExpired={() => {}} />,
+    )
+    const card = await screen.findByRole('button', {
+      name: /devices: 3 devices online, all quiet\. open devices/i,
+    })
+    expect(card).toHaveTextContent('All quiet')
+    fireEvent.click(card)
+    expect(onNavigate).toHaveBeenCalledWith('devices')
+  })
+
   it('shows newest activity across all devices and refetches on focus', async () => {
     let incidents = [older, newestActivity]
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
