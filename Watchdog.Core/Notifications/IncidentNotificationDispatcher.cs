@@ -79,6 +79,10 @@ public sealed class IncidentNotificationDispatcher
                 notification.HouseholdId, notification.FirstEventAt, cancellationToken))
             .Concat(await _store.GetSnoozesActiveAtAsync(
                 notification.HouseholdId, now, cancellationToken)).ToList();
+        _logger.LogInformation(
+            "Incident dispatch snooze check (activeSnoozes={Count}, silenceAll={SilenceAll}, endsAt={EndsAt:o}).",
+            snoozes.Count, snoozes.Any(x => x.DeviceId is null),
+            snoozes.Where(x => x.DeviceId is null).Select(x => (DateTimeOffset?)x.EndsAt).Max());
         if (snoozes.Any(x => x.DeviceId is null))
         {
             return await SuppressAsync(notification, SuppressionReason.SnoozedAll, now, cancellationToken);

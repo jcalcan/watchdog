@@ -317,6 +317,21 @@ public class SnoozeTests
             (await Send(client, csrf, HttpMethod.Post, "/api/notifications/snoozes",
                 new { deviceId = Guid.NewGuid(), durationMinutes = 30 })).StatusCode);
 
+        // Exact Home UI payload: {"deviceId":null,"durationMinutes":120}.
+        var raw = new HttpRequestMessage(HttpMethod.Post, "/api/notifications/snoozes")
+        {
+            Content = new StringContent(
+                "{\"deviceId\":null,\"durationMinutes\":120}",
+                System.Text.Encoding.UTF8, "application/json"),
+        };
+        raw.Headers.Add(SessionCookie.CsrfHeaderName, csrf);
+        var rawResp = await client.SendAsync(raw);
+        Assert.Equal(HttpStatusCode.OK, rawResp.StatusCode);
+        var rawList = await rawResp.Content.ReadFromJsonAsync<List<SnoozeViewDto>>();
+        var rawOnly = Assert.Single(rawList!);
+        Assert.Null(rawOnly.DeviceId);
+        Assert.Equal(120, (rawOnly.EndsAt - rawOnly.StartsAt).TotalMinutes);
+
         // Start silence-all, see it listed, cancel it.
         var started = await Send(client, csrf, HttpMethod.Post, "/api/notifications/snoozes",
             new { deviceId = (string?)null, durationMinutes = 30 });

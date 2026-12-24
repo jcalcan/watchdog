@@ -62,7 +62,16 @@ export function SnoozeBar({ devices, onSessionExpired, variant = 'full' }: Snooz
   useEffect(() => {
     const controller = new AbortController()
     load(controller.signal)
-    return () => controller.abort()
+    // PWA can stay mounted overnight: refetch on return so an expired mute
+    // never still looks active (and a mute set elsewhere shows up).
+    const onVisible = () => { if (!document.hidden) load() }
+    window.addEventListener('focus', onVisible)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      controller.abort()
+      window.removeEventListener('focus', onVisible)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [load])
 
   // Tick the countdown once a minute; drop expired snoozes locally (the

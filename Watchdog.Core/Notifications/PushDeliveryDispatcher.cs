@@ -151,6 +151,10 @@ public sealed class PushDeliveryDispatcher
         {
             var snoozes = await _store.GetSnoozesActiveAtAsync(
                 delivery.HouseholdId, now, cancellationToken);
+            _logger.LogInformation(
+                "Web push snooze check (activeSnoozes={Count}, silenceAll={SilenceAll}, endsAt={EndsAt:o}).",
+                snoozes.Count, snoozes.Any(x => x.DeviceId is null),
+                snoozes.Where(x => x.DeviceId is null).Select(x => (DateTimeOffset?)x.EndsAt).Max());
             if (snoozes.Any(x => x.DeviceId is null))
             {
                 delivery.Status = PushDeliveryStatus.Suppressed;

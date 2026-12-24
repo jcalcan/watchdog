@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 using Watchdog.Api.Auth;
 using Watchdog.Core.Abstractions;
 using Watchdog.Core.Domain;
@@ -19,12 +20,16 @@ public sealed class NotificationsController : ControllerBase
     private readonly INotificationStore _store;
     private readonly CurrentSession _current;
     private readonly IClock _clock;
+    private readonly ILogger<NotificationsController> _logger;
 
-    public NotificationsController(INotificationStore store, CurrentSession current, IClock clock)
+    public NotificationsController(
+        INotificationStore store, CurrentSession current, IClock clock,
+        ILogger<NotificationsController> logger)
     {
         _store = store;
         _current = current;
         _clock = clock;
+        _logger = logger;
     }
 
     public sealed record PreferencesBody(
@@ -231,8 +236,14 @@ public sealed class NotificationsController : ControllerBase
         }, cancellationToken);
         if (!ok)
         {
+            _logger.LogWarning("Snooze create rejected (scope=device, reason=unknown_device).");
             return Problem(title: "Unknown device", statusCode: StatusCodes.Status404NotFound);
         }
+        // Safe log: scope/duration/end only, never household/device ids.
+        _logger.LogInformation(
+            "Snooze created (scope={Scope}, durationMinutes={DurationMinutes}, endsAt={EndsAt:o}).",
+            body.DeviceId is null ? "all" : "device", body.DurationMinutes,
+            now.AddMinutes(body.DurationMinutes));
         return await Snoozes(cancellationToken);
     }
 
@@ -241,8 +252,11 @@ public sealed class NotificationsController : ControllerBase
     public async Task<IActionResult> CancelSnooze(
         [FromQuery] Guid? deviceId, CancellationToken cancellationToken)
     {
-        await _store.CancelSnoozeAsync(
+        var cancelled = await _store.CancelSnoozeAsync(
             _current.HouseholdId, deviceId, _clock.UtcNow, cancellationToken);
+        _logger.LogInformation(
+            "Snooze cancel (scope={Scope}, cancelled={Cancelled}).",
+            deviceId is null ? "all" : "device", cancelled);
         return await Snoozes(cancellationToken);
     }
 
