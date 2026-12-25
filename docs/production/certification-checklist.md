@@ -10,9 +10,12 @@ Nothing here submits anything; Juan approves submission.
 
 ## Timeline working back from March 1, 2027 go-live
 
-Certification duration is unconfirmed (FAQ said 1-2 weeks; office-hours
-question 12/13 still open with Ring). Plan for the slow case plus one
-rejection-and-fix cycle.
+Certification timing, updated Dec 22-23, 2026: Shay (Ring Developer
+Support case `24514221861`) said certification is required by March 1,
+2027, review currently a week or more, paid billing can take longer,
+submit as early as possible. Community answer: first review feedback in
+3 to 5 business days, plan at least two weeks to approval. Plan for the
+slow case plus one rejection-and-fix cycle.
 
 | By | Milestone |
 | --- | --- |
@@ -43,9 +46,11 @@ working target until Ring confirms review duration in writing.
     this rule. Juan decision: public name probably "Watchdog" with the
     independent-project line in descriptions. Confirm with Ring.
   - Icon 1024x1024 PNG/JPG, max 2 MB, readable light and dark.
-  - Short description up to 125 chars. Draft: "One grouped alert per
-    incident, device health warnings, and a downloadable incident
-    report for your cameras and sensors."
+  - Short description up to 125 chars. Draft (118 chars): "One grouped
+    alert per incident, offline and back online alerts, and a
+    downloadable incident report with photo and clip."
+  - Icon source today is only 512x512 (`client/public/icon-512.png`);
+    a 1024x1024 export must be produced for the listing.
   - Detailed description up to 500 chars, honest limits included.
   - Category selection, latest release notes up to 500 chars.
 - [ ] App Information, Media Assets tab:
@@ -59,7 +64,12 @@ working target until Ring confirms review duration in writing.
       iPhone Home Screen step for push), customer types, supported
       devices, camera types. Only claim devices actually tested:
       Indoor Cam 2nd Gen, Outside Door Sensor 3rd Gen, Battery Doorbell
-      Plus 2nd Gen pending plan coverage.
+      Plus 2nd Gen (plan exception approved Dec 23, 2026, shared and
+      button press live-proven the same day). Requirements text must
+      state the Health Guardian limit: Ring does not expose camera or
+      doorbell battery level or signal strength to partners (confirmed
+      by Shay Dec 23, 2026), so offline/last-seen/back-online alerts
+      for cameras, battery and signal warnings for sensors only.
 - [ ] App Information, Additional tab: developer info up to 600 chars,
       Website, Support, Privacy, Terms URLs on the production domain.
 - [ ] Account linking, Production tab: Account Link, App Homepage,
@@ -77,6 +87,12 @@ working target until Ring confirms review duration in writing.
       Health Guardian, Incident Vault snapshot/clip/report ZIP.
 - [x] Onboarding checklist, one-tap phone alerts, wrong-email guard,
       tabbed dashboard.
+- [x] Self-service account export ZIP and deletion (typed DELETE plus
+      emailed code), Vault media purge, S3 object storage live on
+      staging Dec 23, 2026, beta invite flow with feedback.
+- [x] Back online message states offline duration with flap guard;
+      every alert row opens its Vault incident with media first;
+      silence suppresses at dispatch time (live-proven Dec 24, 2026).
 - [ ] Production end-to-end test on final domain with a fresh Ring
       account: link, share devices, motion, sensor, doorbell press,
       snooze suppression, Vault media, unlink from Watchdog, unlink from
@@ -87,8 +103,11 @@ working target until Ring confirms review duration in writing.
       snooze suppression still records, sensor-only timeline, iOS Home
       Screen push step). Content policy asks for all of this.
 - [ ] Pricing and billing step in portal: plan, tax, payouts decided.
-      Open Ring questions: annual plan MRR counting, revenue share,
-      payout timing, trial counting. Do not submit pricing guesses.
+      Juan states Ring takes 10% per its terms/disclaimer (Dec 24,
+      2026). Founding price $39.99/year per account, not per camera.
+      Still open with Ring: annual plan MRR counting toward Grand
+      Prize, gross vs net MRR, payout timing, trial and Most Popular
+      counting. Do not submit pricing guesses.
 
 ## Content policy and program requirements
 
@@ -115,19 +134,46 @@ working target until Ring confirms review duration in writing.
 2. Production domain, service, DB, and Ring production validation not
    done. Support mailbox `support@watchdogforring.com` not confirmed
    created. Privacy/terms effective date is a placeholder.
-3. Self-service account deletion and full export do not exist; support
-   request path is stated in privacy/support pages.
-4. Media bytes in PostgreSQL bytea; object storage migration planned
-   before scale, disk sizing decision needed either way.
-5. Front Door doorbell still blocked by Ring Plan coverage; Multi Plan
-   question open with Ring support. Doorbell press is code-complete but
-   not live-proven on Juan's account.
-6. Webhook delivery stopped Dec 18-19 and resumed Dec 20 with no Ring
-   explanation yet. Support case `24514221861` and community post open.
-7. Certification duration, MRR/revenue-share, and listing asset
-   questions still open with Ring.
+3. ~~Self-service deletion/export~~ Done and live. Throwaway-account
+   live test still owed (never Juan's account).
+4. ~~Media bytes in PostgreSQL~~ S3 object storage live on staging
+   Dec 23, 2026 with bytea backfill. Production needs its own bucket,
+   scoped IAM user, and lifecycle rule.
+5. ~~Front Door doorbell blocked~~ Exception approved Dec 23, 2026,
+   shared, button press live-proven. No Multi Plan for finalists;
+   Lifetime free Basic covers kit devices only. Do not buy a plan.
+6. Webhook delivery Dec 18-19: Shay answered Dec 23, 2026 that Ring
+   sent all four events and the endpoint returned HTTP 200, dedupe on
+   `meta.request_id`. Remaining check is Watchdog-side processing of
+   those four events.
+7. MRR counting and payout questions still open with Ring; revenue
+   share is 10% per Juan's reading of Ring terms. Listing icon must
+   be exported at 1024x1024 (repo icon is 512x512 today).
 8. No native iOS/Android app; PWA only. iOS push needs Home Screen
    install. Listing requirements text must say so.
 9. Standard `dotnet test` does not run on the build machine (vstest
    loopback); backend suites run via in-process harness. Run the real
    suite on Juan's Mac or CI before submission and record the result.
+
+## Listing asset production list (exact)
+
+Produce these files before Jan 22, 2027. Real screenshots only, no
+mockup or fake user data presented as real. Capture on production or
+staging with Juan's own 3 devices after the final UI freeze.
+
+| # | Asset | Spec | Source / content | Status |
+| --- | --- | --- | --- | --- |
+| 1 | App icon | 1024x1024 PNG/JPG, max 2 MB, readable light and dark | Export from icon source; repo only has `client/public/icon-512.png` today | TODO export |
+| 2 | Main image | 1024x1024 PNG/JPEG, max 2 MB | Home screen: status card, tiles, latest incident with snapshot | TODO capture |
+| 3 | Screenshot: grouped alert | 1024x1024 PNG/JPEG, max 2 MB | Alerts tab, one incident grouping 2+ devices | TODO capture |
+| 4 | Screenshot: snooze | same | Home silence controls with active mute state | TODO capture |
+| 5 | Screenshot: health | same | Devices tab, online/last-seen, sensor battery/signal, honest camera limit visible | TODO capture |
+| 6 | Screenshot: Vault report | same | Vault incident detail, snapshot and clip first, timeline, download | TODO capture |
+| 7 | Optional video | MP4, max 50s, min 720p, max 5 MB, plus thumbnail | Motion to grouped push to Vault clip, one take | Optional |
+| 8 | Short description | max 125 chars | Draft in Configure section above, 118 chars | Drafted |
+| 9 | Detailed description | max 500 chars, honest limits included | Must include camera battery/signal limit and independent-project line | TODO write |
+| 10 | Features / requirements | 400 / 500 chars | Ring plan for shared devices, iPhone Home Screen step, tested devices only | TODO write |
+| 11 | Developer info | max 600 chars | Independent project, support email, founding price if shown | TODO write |
+| 12 | Release notes | max 500 chars | First release summary | TODO write |
+| 13 | Reviewer demo access | Active demo account or demo mode, backend live during review | Demo Ring account with shared devices plus App Review notes: grouping, snooze still records, sensor-only timeline, iOS push step, camera battery limit | TODO set up |
+| 14 | Privacy questionnaire answers | From code facts | Encrypted tokens, hashed sign-in/session, 90-day media retention in Privacy and Terms, Render/SES/S3 subprocessors, self-service export/deletion | Draft from docs |

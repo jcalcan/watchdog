@@ -49,10 +49,11 @@ and data.
   with memory alerting and a same-day upgrade path. Juan decides with
   current Render pricing in front of him. No price is quoted here because
   pricing must be rechecked at purchase time.
-- Database: separate Render PostgreSQL, disk sized for media bytea until
-  object storage lands (see section 7). A 30-second clip can be several
-  MB; 90-day retention multiplies fast. Start disk at least 10 GB if
-  bytea stays, or ship object storage first and keep disk small.
+- Database: separate Render PostgreSQL. Object storage is implemented
+  and live on staging (section 7), so production disk holds metadata,
+  alerts, and health history only; start small (staging DB was raised
+  1 GB to 5 GB on Dec 22, 2026 after bytea clips filled it, and Render
+  storage cannot shrink). Keep media in S3 from day one in production.
 - Custom domain + TLS in Render, then DNS records at the registrar.
   Verify HTTPS, HSTS header, and that `APP_BASE_URL` matches the public
   origin exactly.
@@ -80,6 +81,11 @@ possible.
 | `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `login@watchdogforring.com`, display name decided by Juan |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | **New** production key pair; rotating later invalidates subscriptions, generate once |
 | `VAULT_MEDIA_ENABLED` / `VAULT_CLIP_DURATION_SECONDS` / `VAULT_MAX_SNAPSHOT_BYTES` / `VAULT_MAX_CLIP_BYTES` / `VAULT_MEDIA_RETENTION_DAYS` | Defaults 30s, 5 MiB, 50 MiB, 90 days unless Juan changes retention |
+| `VAULT_STORAGE_PROVIDER` / `VAULT_S3_BUCKET` / `VAULT_S3_REGION` / `VAULT_S3_ACCESS_KEY_ID` / `VAULT_S3_SECRET_ACCESS_KEY` | `s3` with a NEW private production bucket and bucket-scoped IAM user, separate from staging and from SES keys. Optional `VAULT_S3_ENDPOINT` (R2), `VAULT_S3_PREFIX`, `VAULT_S3_FORCE_PATH_STYLE` |
+| `BETA_INVITE_ONLY` / `BETA_ADMIN_EMAILS` / `BETA_MAX_INVITES` / `BETA_INVITE_LIFETIME_DAYS` | Beta gate. Production launch decision: invite-only off for public signup, or keep on for a staged rollout. Admin emails are Juan's only |
+| `HealthPolling__IntervalHours` | Optional, default 6. Immediate poll after discovery/refresh already covers new devices |
+| `Webhook__SignatureHeader` / `Webhook__HmacAlgorithm` / `Webhook__SignatureEncoding` | Optional overrides, confirmed defaults `X-Signature` / HMACSHA256 / hex. Leave unset unless Ring changes them |
+| `TOKEN_ENCRYPTION_KEY_ACTIVE_ID` / `TOKEN_ENCRYPTION_KEY_<id>` | Rotation: active key id plus prior keys kept for decrypt only |
 | `Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command` | `Warning` |
 
 Fail-closed startup already enforced: no mock Ring in Production, no
@@ -128,14 +134,19 @@ missing Ring vars, no missing email provider, migrations failure exits.
 
 ## 7. Media object storage migration (before scale)
 
-Implemented, disabled by default: private S3/R2 bucket behind
+Implemented and **live on staging since Dec 23, 2026** (bucket
+`watchdog-vault-staging`, us-east-1, private, bucket-scoped IAM policy
+`watchdog-vault-staging-access`, motion snapshot/clip and bytea backfill
+proven, no S3 errors). Private S3/R2 bucket behind
 `IVaultMediaObjectStore`, metadata/hash/status stays in PostgreSQL,
 served only through the authenticated household endpoint (no public or
 pre-signed URLs), resumable SHA-256-verified bytea backfill, retention
-and account deletion remove objects. Juan still must create the bucket +
-scoped token and set `VAULT_STORAGE_PROVIDER=s3` + `VAULT_S3_*` env vars;
-exact steps, bucket policy, CORS (none), lifecycle, and cost notes are in
-`docs/production/vault-object-storage.md`.
+and account deletion remove objects. Production still needs its **own**
+bucket + scoped IAM user + `VAULT_STORAGE_PROVIDER=s3` + `VAULT_S3_*`
+env vars and a 90-day lifecycle rule as a backstop; exact steps, bucket
+policy, CORS (none), and cost notes are in
+`docs/production/vault-object-storage.md`. Privacy policy now names
+Amazon S3 as a service provider.
 
 ## 8. Monitoring and alerts
 
@@ -160,11 +171,14 @@ in blueprint.
 
 Open before launch:
 
-- [ ] Self-service account deletion and full data export, or keep the
-      support-request path stated in the privacy policy.
+- [x] Self-service account deletion and full data export, live since
+      Dec 22, 2026. Throwaway-account live test still owed.
 - [ ] Dependency and container image vulnerability scan in CI.
 - [ ] Penetration sanity pass: IDOR on Vault/media/devices, auth rate
       limits, webhook replay, session fixation.
 - [ ] Incident response note: who rotates which secret, in what order
       (staging runbook already documents rotation).
 - [ ] Legal review of privacy/terms and the effective date placeholder.
+      Terms now state the same 90-day media retention as Privacy, and
+      Health Guardian copy states the Ring camera battery/signal limit
+      (both fixed Dec 25, 2026).

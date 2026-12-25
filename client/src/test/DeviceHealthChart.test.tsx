@@ -43,7 +43,7 @@ describe('DeviceHealthChart signal + battery honesty', () => {
     render(
       <DeviceHealthChart deviceId="d1" deviceName="Front Door" powerType={PowerType.Unknown} onSessionExpired={() => {}} />,
     )
-    expect(await screen.findByText(/battery level not reported by ring yet/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Ring does not report battery level for cameras/i)).toBeInTheDocument()
     expect(screen.queryByText(/line-powered/i)).not.toBeInTheDocument()
   })
 
@@ -57,7 +57,7 @@ describe('DeviceHealthChart signal + battery honesty', () => {
     render(
       <DeviceHealthChart deviceId="d1" deviceName="Front Door" powerType={PowerType.Battery} onSessionExpired={() => {}} />,
     )
-    expect(await screen.findByText(/battery level not reported by ring yet/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Ring does not report battery level for cameras/i)).toBeInTheDocument()
     expect(screen.queryByText(/line-powered/i)).not.toBeInTheDocument()
   })
 

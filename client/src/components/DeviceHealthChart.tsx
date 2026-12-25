@@ -223,7 +223,7 @@ export function DeviceHealthChart({
         <p className="wd-status wd-chart-note">
           {powerType === PowerType.LinePowered
             ? 'This device is line-powered and reports no battery level.'
-            : 'Battery level not reported by Ring yet.'}
+            : 'Ring does not report battery level for cameras and doorbells. Watchdog tracks online status and last check-in for this device.'}
         </p>
       ) : null}
 

@@ -37,7 +37,7 @@ const FEATURES = [
   },
   {
     title: 'Health Guardian',
-    body: 'Watchdog watches battery, signal, and online status, and tells you when a device needs attention before it quietly stops protecting you.',
+    body: 'Know the moment a camera or doorbell goes offline, see when it last checked in, and get a back online message stating how long it was offline. Sensor battery and signal warnings included where Ring reports them.',
   },
   {
     title: 'Incident Vault',
@@ -83,6 +83,7 @@ export function LandingPage() {
         <h2>Honest limits</h2>
         <ul>
           <li>A contact sensor has no camera, so sensor-only incidents are timeline reports with no photo or clip.</li>
+          <li>Ring does not share camera or doorbell battery level or signal strength with Watchdog, so Watchdog cannot warn before a camera battery dies. Use the Ring app low battery alerts for that. Watchdog does alert when a camera goes offline and when it comes back.</li>
           <li>Phone alerts on iPhone require adding Watchdog to the Home Screen first. That is an Apple rule for web apps.</li>
           <li>Watchdog is an independent project and is not endorsed by Ring. Ring is a trademark of its owner.</li>
         </ul>
@@ -117,7 +118,7 @@ export function PrivacyPage() {
         <li>Ring account link data: the Ring account identifier and the devices you choose to share, including device names and status.</li>
         <li>Ring access and refresh tokens, stored encrypted at rest with AES-256-GCM. Tokens are never sent to your browser.</li>
         <li>Device events Ring sends us, such as motion, doorbell press, contact sensor open and close, and online or offline changes, with timestamps.</li>
-        <li>Device health samples we poll, such as battery level, signal strength category, and online state.</li>
+        <li>Device health samples we poll, such as online state and last check-in time, plus battery level and signal strength category for devices where Ring reports them, such as contact sensors. Ring does not report camera or doorbell battery level or signal strength to Watchdog.</li>
         <li>Incident snapshots and clips fetched from Ring for camera and doorbell incidents, stored for the Incident Vault.</li>
         <li>Web push subscription data from your browser if you enable phone alerts, and your notification preferences, quiet hours, mutes, and snoozes.</li>
         <li>During the invite-only beta, the email an invite was issued to and whether it was redeemed, plus any feedback you send in the app with your account email so we can follow up. Invite codes are stored only as hashes. Feedback is included in your data export and deleted with your account.</li>
@@ -134,6 +135,7 @@ export function PrivacyPage() {
       <ul>
         <li>Render hosts the application and its PostgreSQL database.</li>
         <li>Amazon SES sends sign-in and alert email.</li>
+        <li>Amazon S3 stores incident snapshot and clip files in a private bucket when object storage is enabled. Files are served only through your signed-in household session, never through public links.</li>
         <li>Ring provides device data, events, snapshots, and clips through the Ring Partner API for devices you share.</li>
         <li>Your browser vendor push service delivers web push notifications if you enable them. Push payloads contain alert text only, no Ring identifiers or media.</li>
         <li>Kit collects founding list signups on its own page under its own policy.</li>
@@ -210,6 +212,13 @@ export function TermsPage() {
         delayed alerts, device failures, or losses from relying on the
         service as your only security measure.
       </p>
+      <h2>Incident media retention</h2>
+      <p>
+        Incident snapshot and clip files are deleted after 90 days by
+        default. The incident timeline record remains after the media files
+        are gone. Download any incident report or clip you want to keep
+        before the 90 days run out, deleted media cannot be recovered.
+      </p>
       <h2>Ending use</h2>
       <p>
         You can unlink Ring, export your data, delete your account in
@@ -245,6 +254,8 @@ export function SupportPage() {
           <li><strong>Too many alerts:</strong> use Silence alerts on Home, per-device mute, or quiet hours in Settings. Events still record in the Vault.</li>
           <li><strong>Sensor incident has no photo:</strong> contact sensors have no camera. Media attaches when a camera or doorbell is part of the same incident.</li>
           <li><strong>Ring device missing:</strong> only devices you shared during linking and covered by your Ring plan appear. Use Refresh devices in Settings after changing sharing in Ring.</li>
+          <li><strong>Camera battery shows not reported:</strong> Ring does not share camera or doorbell battery level or signal strength with Watchdog. That is a Ring limit, not a setup error. Watchdog still alerts when the camera goes offline and when it comes back, with how long it was offline. For low battery warnings, turn on low battery alerts in the Ring app. Sensor battery and signal do show in Watchdog where Ring reports them.</li>
+          <li><strong>Old clip missing:</strong> incident snapshot and clip files are deleted after 90 days by default, the timeline record remains. Download reports you want to keep before then.</li>
           <li><strong>Unlink:</strong> Settings in Watchdog, or remove the integration in Ring. Either way our stored Ring tokens are deleted.</li>
         </ul>
         <h2>Data requests</h2>
