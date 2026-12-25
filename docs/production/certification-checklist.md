@@ -19,7 +19,7 @@ slow case plus one rejection-and-fix cycle.
 
 | By | Milestone |
 | --- | --- |
-| Jan 15, 2027 | Production service live on final domain, Ring production endpoints validated, support mailbox staffed |
+| Jan 15, 2027 | Production service live on root domain `watchdogforring.com` (decided Dec 25, 2026), Ring production endpoints validated, support mailbox staffed |
 | Jan 22, 2027 | Listing assets final, privacy/terms effective date set, demo/test account ready, pricing and billing setup decided |
 | Jan 29, 2027 | Internal freeze: feature-complete, full regression on production, security pass done |
 | Feb 1, 2027 | **Submit for certification** (buffer: 4 weeks) |
@@ -71,11 +71,18 @@ working target until Ring confirms review duration in writing.
       by Shay Dec 23, 2026), so offline/last-seen/back-online alerts
       for cameras, battery and signal warnings for sensors only.
 - [ ] App Information, Additional tab: developer info up to 600 chars,
-      Website, Support, Privacy, Terms URLs on the production domain.
-- [ ] Account linking, Production tab: Account Link, App Homepage,
-      Token Exchange, Webhook URLs (HTTPS), save, then **Validate
-      account linking**. Changing Account Link, Homepage, or Token
-      Exchange requires re-validation.
+      and root-domain URLs (decided Dec 25, 2026): Website
+      `https://watchdogforring.com/`, Support
+      `https://watchdogforring.com/support`, Privacy
+      `https://watchdogforring.com/privacy`, Terms
+      `https://watchdogforring.com/terms`.
+- [ ] Account linking, Production tab: Account Link
+      `https://watchdogforring.com/ring/link`, App Homepage
+      `https://watchdogforring.com/`, Token Exchange
+      `https://watchdogforring.com/auth/ring/token-exchange`, Webhook
+      `https://watchdogforring.com/webhooks/ring`, save, then
+      **Validate account linking**. Changing Account Link, Homepage, or
+      Token Exchange requires re-validation.
 
 ## Build and test evidence
 
@@ -93,7 +100,7 @@ working target until Ring confirms review duration in writing.
 - [x] Back online message states offline duration with flap guard;
       every alert row opens its Vault incident with media first;
       silence suppresses at dispatch time (live-proven Dec 24, 2026).
-- [ ] Production end-to-end test on final domain with a fresh Ring
+- [ ] Production end-to-end test on root domain `watchdogforring.com` with a fresh Ring
       account: link, share devices, motion, sensor, doorbell press,
       snooze suppression, Vault media, unlink from Watchdog, unlink from
       Ring, relink.
@@ -131,8 +138,9 @@ working target until Ring confirms review duration in writing.
 
 1. Public name trademark rule vs "Watchdog for Ring". Needs Juan
    decision and possibly Ring confirmation.
-2. Production domain, service, DB, and Ring production validation not
-   done. Support mailbox `support@watchdogforring.com` not confirmed
+2. Root domain decided Dec 25, 2026 (`watchdogforring.com`); production
+   service, DB, DNS/TLS, and Ring production validation not done yet.
+   Support mailbox `support@watchdogforring.com` not confirmed
    created. Privacy/terms effective date is a placeholder.
 3. ~~Self-service deletion/export~~ Done and live. Throwaway-account
    live test still owed (never Juan's account).

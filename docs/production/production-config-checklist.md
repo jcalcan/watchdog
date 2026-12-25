@@ -4,22 +4,27 @@ Independent project, not endorsed by Ring. Nothing in this checklist has
 been executed: no DNS, Ring portal, Render, or spending change is made by
 this document. Juan approves each step before it happens.
 
-## 1. Domain decision (Juan must choose)
+## 1. Domain decision (decided Dec 25, 2026)
 
-Domain owned: `watchdogforring.com` (SES identity already verified for
-sending from `login@watchdogforring.com`).
+**Juan decided Dec 25, 2026: root domain app.** Production runs at
+`https://watchdogforring.com` (domain owned; SES identity already
+verified for sending from `login@watchdogforring.com`). The root serves
+the landing page signed-out, the dashboard/PWA signed-in, and
+`/privacy`, `/terms`, `/support`, `/signin`, the API, and webhooks from
+one origin and one Render service. The `app.` subdomain option was
+considered and rejected for launch: it would split PWA origin, cookies,
+and Ring URLs across hosts for no launch benefit. Revisit only if
+marketing later needs a separate host. Add `www.watchdogforring.com`
+as a redirect to the root.
 
-| Option | Layout | Pros | Cons |
-| --- | --- | --- | --- |
-| A. Root app (recommended for launch) | `watchdogforring.com` serves landing signed-out, dashboard signed-in, `/privacy` `/terms` `/support` `/signin` | One origin, one Render service, PWA scope and cookies unchanged, Ring URLs simple | Marketing and app share one deploy |
-| B. App subdomain | Root = landing/legal, `app.watchdogforring.com` = dashboard/PWA | Cleaner separation later, marketing can move hosts | Two services or host routing, PWA install origin changes, cookie/session split, Ring Account Link and webhook URLs point at subdomain, more DNS/TLS surface |
+Setup steps once Juan approves production spend (none executed yet):
+create the separate production Render service and database (section 2),
+add `watchdogforring.com` and `www.watchdogforring.com` as custom
+domains there, publish the DNS records Render specifies at the
+registrar, verify TLS, set `APP_BASE_URL=https://watchdogforring.com`,
+then enter the Ring production URLs below and validate.
 
-Recommendation: **A for March 1 launch.** The code already serves landing,
-legal, support, sign-in, dashboard, API, and webhooks from one origin.
-Split later only if marketing needs it. Add `www` as a redirect to root
-either way.
-
-Ring production URLs under option A:
+Ring production URLs (root domain):
 
 - Account Link: `https://watchdogforring.com/ring/link`
 - App Homepage: `https://watchdogforring.com/`
@@ -75,7 +80,7 @@ possible.
 | `RING_CLIENT_ID` / `RING_CLIENT_SECRET` / `RING_HMAC_SIGNATURE_KEY` | Same Ring app credentials; staging/production differ by portal endpoint settings, not credentials |
 | `RING_API_BASE_URL` / `RING_AUTH_BASE_URL` | Ring API / OAuth bases |
 | `RING_USER_AGENT` / `RING_HARDWARE_ID` | WAF-required, stable values, 406 if missing |
-| `APP_BASE_URL` | `https://watchdogforring.com` under option A |
+| `APP_BASE_URL` | `https://watchdogforring.com` (root domain, decided Dec 25, 2026) |
 | `EMAIL_PROVIDER` | `ses` |
 | `AWS_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Least-privilege SES send-only IAM user, separate key from staging |
 | `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `login@watchdogforring.com`, display name decided by Juan |
@@ -125,7 +130,7 @@ missing Ring vars, no missing email provider, migrations failure exits.
   publishes that address. Decide who reads it and response-time promise.
 - VAPID: generate production pair once, store private key only in Render.
   Test iOS Home Screen install, Android install, desktop push.
-- Ring portal production tab: enter production URLs from section 1, save,
+- Ring portal production tab: enter the root-domain production URLs from section 1, save,
   run Validate account linking, link a real account end to end, trigger
   motion/sensor/doorbell, confirm webhook, alert, push, Vault media.
 - Scopes stay minimal: Cameras and Doorbells on, Contact Sensors on,
