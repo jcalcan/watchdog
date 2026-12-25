@@ -1,0 +1,84 @@
+# Render Blueprint for the Watchdog for Ring STAGING environment.
+#
+# One Docker web service (API serving the built React client) + one Render
+# PostgreSQL. autoDeploy is OFF until the first deploy is verified by hand.
+# Secret env vars are declared names-only (sync: false) — their values are set
+# in the Render dashboard, never committed here.
+#
+# Independent project, not endorsed by Ring.
+
+services:
+  - type: web
+    name: watchdog-staging
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    region: oregon
+    branch: week1-watchdog
+    autoDeploy: false            # verify the first deploy by hand before enabling
+    healthCheckPath: /health/live
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      # DATABASE_URL is wired from the managed Postgres below (not a secret to set).
+      - key: DATABASE_URL
+        fromDatabase:
+          name: watchdog-staging-db
+          property: connectionString
+      # Run EF migrations on the first boot; turn OFF in the dashboard once the
+      # schema is verified so later boots do not re-run migrations.
+      - key: WATCHDOG_APPLY_MIGRATIONS
+        value: "true"
+      # Use the live Ring client in Production (the mock is refused outside Dev).
+      - key: Ring__UseLive
+        value: "true"
+      # Quiet EF Core's per-poll "Executed DbCommand" SELECT logs (also set in
+      # appsettings.json; declared here so the intent is visible in the blueprint).
+      - key: Logging__LogLevel__Microsoft.EntityFrameworkCore.Database.Command
+        value: Warning
+      # --- Secrets: names only; set real values in the Render dashboard ---
+      - key: TOKEN_ENCRYPTION_KEY       # 32-byte Base64 (or 64-hex) at-rest key
+        sync: false
+      - key: RING_CLIENT_ID
+        sync: false
+      - key: RING_CLIENT_SECRET
+        sync: false
+      - key: RING_HMAC_SIGNATURE_KEY
+        sync: false
+      - key: RING_API_BASE_URL          # e.g. the Ring API base (config, not secret)
+        sync: false
+      - key: RING_AUTH_BASE_URL         # e.g. the Ring OAuth token base
+        sync: false
+      - key: RING_USER_AGENT            # WAF-required User-Agent (406 if missing); e.g. Watchdog/1.0
+        sync: false
+      - key: RING_HARDWARE_ID           # WAF-required Hardware_Id UUID (406 if missing)
+        sync: false
+      - key: APP_BASE_URL               # public https URL of this service
+        sync: false
+      # --- Email provider: Amazon SES (names only; set values in the dashboard) ---
+      - key: EMAIL_PROVIDER             # "ses"
+        sync: false
+      - key: AWS_REGION                 # SES region (read by the AWS SDK)
+        sync: false
+      - key: AWS_ACCESS_KEY_ID          # IAM key id for the least-privilege SES user
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY      # IAM secret
+        sync: false
+      - key: EMAIL_FROM_ADDRESS         # verified SES identity (From)
+        sync: false
+      - key: EMAIL_FROM_NAME
+        sync: false
+      # --- Web Push VAPID (names only; generate one key pair, set in dashboard).
+      # Unset = push unavailable, email still works. ---
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT        # mailto: or https: contact URI
+        sync: false
+
+databases:
+  - name: watchdog-staging-db
+    plan: basic-256mb
+    diskSizeGB: 1
+    postgresMajorVersion: "16"
