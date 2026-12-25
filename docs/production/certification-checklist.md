@@ -19,7 +19,7 @@ slow case plus one rejection-and-fix cycle.
 
 | By | Milestone |
 | --- | --- |
-| Jan 15, 2027 | Production service live on root domain `watchdogforring.com` (decided Dec 25, 2026), Ring production endpoints validated, support mailbox staffed |
+| Jan 15, 2027 | Production service live on root domain `watchdogalerts.app` (decided Dec 25, 2026), Ring production endpoints validated, support mailbox staffed |
 | Jan 22, 2027 | Listing assets final, privacy/terms effective date set, demo/test account ready, pricing and billing setup decided |
 | Jan 29, 2027 | Internal freeze: feature-complete, full regression on production, security pass done |
 | Feb 1, 2027 | **Submit for certification** (buffer: 4 weeks) |
@@ -42,9 +42,10 @@ working target until Ring confirms review duration in writing.
       certification scopes can be added, removal needs Ring Support.
 - [ ] App Information, General tab:
   - Public name up to 50 chars, unique, **cannot include "Ring",
-    "Amazon", or Amazon trademarks**. "Watchdog for Ring" likely fails
-    this rule. Juan decision: public name probably "Watchdog" with the
-    independent-project line in descriptions. Confirm with Ring.
+    "Amazon", or Amazon trademarks**. Juan decided Dec 25, 2026:
+    public name **Watchdog**, root domain `watchdogalerts.app`
+    (bought Dec 25). Old `watchdogforring.com` is staging/email only,
+    never listing. No Shay exception will be requested.
   - Icon 1024x1024 PNG/JPG, max 2 MB, readable light and dark.
   - Short description up to 125 chars. Draft (118 chars): "One grouped
     alert per incident, offline and back online alerts, and a
@@ -72,15 +73,15 @@ working target until Ring confirms review duration in writing.
       for cameras, battery and signal warnings for sensors only.
 - [ ] App Information, Additional tab: developer info up to 600 chars,
       and root-domain URLs (decided Dec 25, 2026): Website
-      `https://watchdogforring.com/`, Support
-      `https://watchdogforring.com/support`, Privacy
-      `https://watchdogforring.com/privacy`, Terms
-      `https://watchdogforring.com/terms`.
+      `https://watchdogalerts.app/`, Support
+      `https://watchdogalerts.app/support`, Privacy
+      `https://watchdogalerts.app/privacy`, Terms
+      `https://watchdogalerts.app/terms`.
 - [ ] Account linking, Production tab: Account Link
-      `https://watchdogforring.com/ring/link`, App Homepage
-      `https://watchdogforring.com/`, Token Exchange
-      `https://watchdogforring.com/auth/ring/token-exchange`, Webhook
-      `https://watchdogforring.com/webhooks/ring`, save, then
+      `https://watchdogalerts.app/ring/link`, App Homepage
+      `https://watchdogalerts.app/`, Token Exchange
+      `https://watchdogalerts.app/auth/ring/token-exchange`, Webhook
+      `https://watchdogalerts.app/webhooks/ring`, save, then
       **Validate account linking**. Changing Account Link, Homepage, or
       Token Exchange requires re-validation.
 
@@ -100,7 +101,7 @@ working target until Ring confirms review duration in writing.
 - [x] Back online message states offline duration with flap guard;
       every alert row opens its Vault incident with media first;
       silence suppresses at dispatch time (live-proven Dec 24, 2026).
-- [ ] Production end-to-end test on root domain `watchdogforring.com` with a fresh Ring
+- [ ] Production end-to-end test on root domain `watchdogalerts.app` with a fresh Ring
       account: link, share devices, motion, sensor, doorbell press,
       snooze suppression, Vault media, unlink from Watchdog, unlink from
       Ring, relink.
@@ -136,11 +137,12 @@ working target until Ring confirms review duration in writing.
 
 ## Known gaps before submission
 
-1. Public name trademark rule vs "Watchdog for Ring". Needs Juan
-   decision and possibly Ring confirmation.
-2. Root domain decided Dec 25, 2026 (`watchdogforring.com`); production
+1. ~~Public name/domain trademark rule~~ Resolved Dec 25, 2026:
+   public name Watchdog, domain watchdogalerts.app bought. No exception
+   request. Listing, website, support, privacy, terms use new domain.
+2. Root domain decided Dec 25, 2026 (`watchdogalerts.app`); production
    service, DB, DNS/TLS, and Ring production validation not done yet.
-   Support mailbox `support@watchdogforring.com` not confirmed
+   Support mailbox `support@watchdogalerts.app` not confirmed
    created. Privacy/terms effective date is a placeholder.
 3. ~~Self-service deletion/export~~ Done and live. Throwaway-account
    live test still owed (never Juan's account).

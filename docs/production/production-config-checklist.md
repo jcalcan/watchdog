@@ -1,4 +1,4 @@
-# Production configuration checklist — Watchdog for Ring
+# Production configuration checklist — Watchdog
 
 Independent project, not endorsed by Ring. Nothing in this checklist has
 been executed: no DNS, Ring portal, Render, or spending change is made by
@@ -7,33 +7,39 @@ this document. Juan approves each step before it happens.
 ## 1. Domain decision (decided Dec 25, 2026)
 
 **Juan decided Dec 25, 2026: root domain app.** Production runs at
-`https://watchdogforring.com` (domain owned; SES identity already
-verified for sending from `login@watchdogforring.com`). The root serves
+`https://watchdogalerts.app` (bought by Juan Dec 25, 2026). Public
+Appstore name is **Watchdog**. Old `watchdogforring.com` is staging/email
+only, never listing, website, support, privacy, or terms URL. No Shay
+exception will be requested. SES identity for `watchdogalerts.app` still
+must be created and verified before production sending from
+`login@watchdogalerts.app`. The root serves
 the landing page signed-out, the dashboard/PWA signed-in, and
 `/privacy`, `/terms`, `/support`, `/signin`, the API, and webhooks from
 one origin and one Render service. The `app.` subdomain option was
 considered and rejected for launch: it would split PWA origin, cookies,
 and Ring URLs across hosts for no launch benefit. Revisit only if
-marketing later needs a separate host. Add `www.watchdogforring.com`
+marketing later needs a separate host. Add `www.watchdogalerts.app`
 as a redirect to the root.
 
 Setup steps once Juan approves production spend (none executed yet):
-create the separate production Render service and database (section 2),
-add `watchdogforring.com` and `www.watchdogforring.com` as custom
+create SES identity plus DKIM/SPF/DMARC for `watchdogalerts.app`,
+create `support@watchdogalerts.app` mailbox/alias, create the separate
+production Render service and database (section 2),
+add `watchdogalerts.app` and `www.watchdogalerts.app` as custom
 domains there, publish the DNS records Render specifies at the
-registrar, verify TLS, set `APP_BASE_URL=https://watchdogforring.com`,
+registrar, verify TLS, set `APP_BASE_URL=https://watchdogalerts.app`,
 then enter the Ring production URLs below and validate.
 
 Ring production URLs (root domain):
 
-- Account Link: `https://watchdogforring.com/ring/link`
-- App Homepage: `https://watchdogforring.com/`
-- Token Exchange: `https://watchdogforring.com/auth/ring/token-exchange`
-- Webhook: `https://watchdogforring.com/webhooks/ring`
-- Website: `https://watchdogforring.com/`
-- Support: `https://watchdogforring.com/support`
-- Privacy: `https://watchdogforring.com/privacy`
-- Terms: `https://watchdogforring.com/terms`
+- Account Link: `https://watchdogalerts.app/ring/link`
+- App Homepage: `https://watchdogalerts.app/`
+- Token Exchange: `https://watchdogalerts.app/auth/ring/token-exchange`
+- Webhook: `https://watchdogalerts.app/webhooks/ring`
+- Website: `https://watchdogalerts.app/`
+- Support: `https://watchdogalerts.app/support`
+- Privacy: `https://watchdogalerts.app/privacy`
+- Terms: `https://watchdogalerts.app/terms`
 
 Changing Account Link, App Homepage, or Token Exchange URL in the Ring
 portal requires re-validation of that environment. Webhook URL changes do
@@ -80,10 +86,10 @@ possible.
 | `RING_CLIENT_ID` / `RING_CLIENT_SECRET` / `RING_HMAC_SIGNATURE_KEY` | Same Ring app credentials; staging/production differ by portal endpoint settings, not credentials |
 | `RING_API_BASE_URL` / `RING_AUTH_BASE_URL` | Ring API / OAuth bases |
 | `RING_USER_AGENT` / `RING_HARDWARE_ID` | WAF-required, stable values, 406 if missing |
-| `APP_BASE_URL` | `https://watchdogforring.com` (root domain, decided Dec 25, 2026) |
+| `APP_BASE_URL` | `https://watchdogalerts.app` (root domain, decided Dec 25, 2026) |
 | `EMAIL_PROVIDER` | `ses` |
 | `AWS_REGION` / `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Least-privilege SES send-only IAM user, separate key from staging |
-| `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `login@watchdogforring.com`, display name decided by Juan |
+| `EMAIL_FROM_ADDRESS` / `EMAIL_FROM_NAME` | `login@watchdogalerts.app`, display name decided by Juan |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | **New** production key pair; rotating later invalidates subscriptions, generate once |
 | `VAULT_MEDIA_ENABLED` / `VAULT_CLIP_DURATION_SECONDS` / `VAULT_MAX_SNAPSHOT_BYTES` / `VAULT_MAX_CLIP_BYTES` / `VAULT_MEDIA_RETENTION_DAYS` | Defaults 30s, 5 MiB, 50 MiB, 90 days unless Juan changes retention |
 | `VAULT_STORAGE_PROVIDER` / `VAULT_S3_BUCKET` / `VAULT_S3_REGION` / `VAULT_S3_ACCESS_KEY_ID` / `VAULT_S3_SECRET_ACCESS_KEY` | `s3` with a NEW private production bucket and bucket-scoped IAM user, separate from staging and from SES keys. Optional `VAULT_S3_ENDPOINT` (R2), `VAULT_S3_PREFIX`, `VAULT_S3_FORCE_PATH_STYLE` |
@@ -125,7 +131,7 @@ missing Ring vars, no missing email provider, migrations failure exits.
 
 - SES: domain identity verified, DKIM/SPF/DMARC published, production
   access granted, send-only IAM policy pinned to
-  `login@watchdogforring.com`. Create `support@watchdogforring.com`
+  `login@watchdogalerts.app`. Create `support@watchdogalerts.app`
   mailbox or alias before the support page goes public; the page already
   publishes that address. Decide who reads it and response-time promise.
 - VAPID: generate production pair once, store private key only in Render.
