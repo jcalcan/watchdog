@@ -15,6 +15,8 @@ interface AlertsFeedProps {
   onSessionExpired: () => void
   /** Lifts the loaded alerts so the parent can derive summary stats (real data). */
   onAlertsChange?: (alerts: Alert[]) => void
+  /** Opens an incident directly in the Vault (snapshot, clip, timeline). */
+  onOpenIncident: (groupId: string) => void
 }
 
 /**
@@ -23,7 +25,7 @@ interface AlertsFeedProps {
  * pages via the existing cursor, so the initial view is never a 49-row wall.
  * Loading, empty, and error states plus a Refresh button. A 401 routes to sign-in.
  */
-export function AlertsFeed({ onSessionExpired, onAlertsChange }: AlertsFeedProps) {
+export function AlertsFeed({ onSessionExpired, onAlertsChange, onOpenIncident }: AlertsFeedProps) {
   const [alerts, setAlerts] = useState<Alert[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -124,7 +126,7 @@ export function AlertsFeed({ onSessionExpired, onAlertsChange }: AlertsFeedProps
         <>
           <ul className="wd-incidents">
             {groups.map((group) => (
-              <IncidentCard key={group.groupId} group={group} />
+              <IncidentCard key={group.groupId} group={group} onOpen={onOpenIncident} />
             ))}
           </ul>
           {cursor ? (

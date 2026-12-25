@@ -223,7 +223,13 @@ function App() {
       ) : null}
 
       {tab === 'alerts' ? (
-        <AlertsFeed onSessionExpired={handleSessionExpired} />
+        <AlertsFeed
+          onSessionExpired={handleSessionExpired}
+          onOpenIncident={(groupId) => {
+            setFocusIncident(groupId)
+            changeTab('vault')
+          }}
+        />
       ) : null}
 
       {tab === 'devices' ? (

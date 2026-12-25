@@ -151,6 +151,33 @@
   align-items: flex-start;
   gap: var(--wd-space-3);
 }
+.wd-incident-open {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wd-space-3);
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--wd-radius-sm, 8px);
+}
+.wd-incident-open:hover .wd-incident-title { text-decoration: underline; }
+.wd-incident-open:focus-visible,
+.wd-incident-item:focus-visible {
+  outline: 3px solid var(--wd-accent);
+  outline-offset: 2px;
+}
+.wd-incident-chevron {
+  flex: none;
+  align-self: center;
+  color: var(--wd-text-faint);
+  display: inline-flex;
+}
 .wd-incident-dot {
   width: 10px;
   height: 10px;
@@ -200,7 +227,17 @@
   grid-template-areas: "device time" "event time";
   column-gap: var(--wd-space-3);
   align-items: baseline;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--wd-space-2);
+  border: none;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--wd-radius-sm, 8px);
 }
+.wd-incident-item:hover { background: var(--wd-surface-muted, rgba(0, 0, 0, 0.04)); }
 .wd-incident-device {
   grid-area: device;
   font-weight: 600;
@@ -528,6 +565,8 @@
 /* --- Incident Vault -------------------------------------------------------- */
 .wd-vault-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--wd-space-3); margin-bottom: var(--wd-space-4); }
 .wd-vault-filters input, .wd-vault-filters select { min-height: 44px; padding: 0 var(--wd-space-3); border: 1px solid var(--wd-border); border-radius: var(--wd-radius); background: var(--wd-surface); color: var(--wd-text); width: 100%; }
+.wd-vault-focused { border: 1px solid var(--wd-border-strong, var(--wd-border)); border-radius: var(--wd-radius); padding: var(--wd-space-4); margin-bottom: var(--wd-space-4); background: var(--wd-surface); }
+.wd-vault-focused h3 { margin: 0; color: var(--wd-ink-900); }
 .wd-vault-detail { margin-top: var(--wd-space-3); padding-top: var(--wd-space-3); border-top: 1px solid var(--wd-border); display: flex; flex-direction: column; gap: var(--wd-space-3); }
 .wd-vault-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--wd-space-2); }
 .wd-vault-entry { display: grid; grid-template-columns: minmax(150px, auto) 1fr; column-gap: var(--wd-space-3); align-items: baseline; }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import IncidentCard from '../components/IncidentCard'
 import type { Alert, AlertGroup } from '../api/watchdog'
@@ -24,11 +24,11 @@ function group(count: number, devices?: string[]): AlertGroup {
 
 describe('IncidentCard', () => {
   it('shows all rows for a small group (<= 3 events) with no toggle', () => {
-    render(<IncidentCard group={group(2)} now={Date.parse('2026-12-20T00:05:00Z')} />)
+    render(<IncidentCard group={group(2)} now={Date.parse('2026-12-20T00:05:00Z')} onOpen={() => {}} />)
 
     // Both item rows rendered; no expand/collapse control for a small group.
     expect(screen.getAllByText('Backdoor').length).toBeGreaterThanOrEqual(2)
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /show|collapse/i })).not.toBeInTheDocument()
   })
 
   it('collapses a large group (> 3 events) by default and expands on demand', () => {
@@ -36,6 +36,7 @@ describe('IncidentCard', () => {
       <IncidentCard
         group={group(5, ['Backdoor', 'Indoor cam', 'Driveway'])}
         now={Date.parse('2026-12-20T00:05:00Z')}
+        onOpen={() => {}}
       />,
     )
 
@@ -55,8 +56,30 @@ describe('IncidentCard', () => {
     expect(screen.getAllByText('Indoor cam').length).toBeGreaterThan(0)
   })
 
+  it('header and every row are buttons that open the incident, keyboard included', () => {
+    const onOpen = vi.fn()
+    render(
+      <IncidentCard
+        group={group(2)}
+        now={Date.parse('2026-12-20T00:05:00Z')}
+        onOpen={onOpen}
+      />,
+    )
+
+    const header = screen.getByRole('button', { name: /open 2 events/i })
+    header.focus()
+    expect(header).toHaveFocus()
+    fireEvent.click(header)
+    expect(onOpen).toHaveBeenCalledWith('g1')
+
+    const rows = screen.getAllByRole('button', { name: /open motion from backdoor/i })
+    expect(rows).toHaveLength(2)
+    fireEvent.click(rows[1])
+    expect(onOpen).toHaveBeenCalledTimes(2)
+  })
+
   it('shows a relative time in the header', () => {
-    render(<IncidentCard group={group(1)} now={Date.parse('2026-12-20T00:05:00Z')} />)
+    render(<IncidentCard group={group(1)} now={Date.parse('2026-12-20T00:05:00Z')} onOpen={() => {}} />)
     // latestAt is 00:00:01, now is 00:05:00 -> "5m ago".
     expect(screen.getByText(/ago/i)).toBeInTheDocument()
   })

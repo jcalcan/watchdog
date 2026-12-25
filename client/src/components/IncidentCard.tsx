@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Alert, AlertGroup } from '../api/watchdog'
+import Icon from './Icons'
 
 /** Threshold above which a group is collapsed by default. */
 const COLLAPSE_OVER = 3
@@ -52,15 +53,18 @@ interface IncidentCardProps {
   group: AlertGroup
   /** Reference "now" epoch ms for relative times (injectable for tests). */
   now?: number
+  /** Opens this incident in the Vault (snapshot, clip, timeline). */
+  onOpen: (groupId: string) => void
 }
 
 /**
  * One incident = one card. The header shows the newest time (relative +
  * absolute), the event count, and the distinct devices involved. Groups with
  * more than three events collapse by default and expand on demand; smaller
- * groups always show their rows.
+ * groups always show their rows. The header and every alert row are buttons
+ * that open this incident directly in the Vault, no hunting for the clip.
  */
-export function IncidentCard({ group, now = Date.now() }: IncidentCardProps) {
+export function IncidentCard({ group, now = Date.now(), onOpen }: IncidentCardProps) {
   const many = group.alerts.length > COLLAPSE_OVER
   const [expanded, setExpanded] = useState(!many)
 
@@ -72,19 +76,29 @@ export function IncidentCard({ group, now = Date.now() }: IncidentCardProps) {
   return (
     <li className="wd-incident">
       <div className="wd-incident-head">
-        <span className={`wd-incident-dot ${toneFor(lead.eventType)}`} aria-hidden="true" />
-        <div className="wd-incident-headings">
-          <span className="wd-incident-title">
-            {group.alerts.length > 1 ? `${group.alerts.length} events` : alertLabel(lead)}
+        <button
+          type="button"
+          className="wd-incident-open"
+          onClick={() => onOpen(group.groupId)}
+          aria-label={`Open ${group.alerts.length > 1 ? `${group.alerts.length} events` : alertLabel(lead)} from ${devicesLabel}, ${relativeTime(group.latestAt, now)}, in Incident Vault`}
+        >
+          <span className={`wd-incident-dot ${toneFor(lead.eventType)}`} aria-hidden="true" />
+          <span className="wd-incident-headings">
+            <span className="wd-incident-title">
+              {group.alerts.length > 1 ? `${group.alerts.length} events` : alertLabel(lead)}
+            </span>
+            <span className="wd-incident-meta">
+              <span className="wd-incident-devices">{devicesLabel}</span>
+              <span aria-hidden="true"> · </span>
+              <time dateTime={group.latestAt} title={new Date(group.latestAt).toLocaleString()}>
+                {relativeTime(group.latestAt, now)}
+              </time>
+            </span>
           </span>
-          <span className="wd-incident-meta">
-            <span className="wd-incident-devices">{devicesLabel}</span>
-            <span aria-hidden="true"> · </span>
-            <time dateTime={group.latestAt} title={new Date(group.latestAt).toLocaleString()}>
-              {relativeTime(group.latestAt, now)}
-            </time>
+          <span className="wd-incident-chevron" aria-hidden="true">
+            <Icon name="chevron" size={18} />
           </span>
-        </div>
+        </button>
         {many ? (
           <button
             type="button"
@@ -100,16 +114,23 @@ export function IncidentCard({ group, now = Date.now() }: IncidentCardProps) {
       {expanded ? (
         <ul className="wd-incident-items">
           {group.alerts.map((alert) => (
-            <li key={alert.id} className="wd-incident-item">
-              <span className="wd-incident-device">{alert.deviceName}</span>
-              <span className="wd-incident-event">{alertLabel(alert)}</span>
-              <time
-                className="wd-incident-item-time"
-                dateTime={alert.createdAt}
-                title={new Date(alert.createdAt).toLocaleString()}
+            <li key={alert.id}>
+              <button
+                type="button"
+                className="wd-incident-item"
+                onClick={() => onOpen(group.groupId)}
+                aria-label={`Open ${alertLabel(alert)} from ${alert.deviceName} in Incident Vault`}
               >
-                {new Date(alert.createdAt).toLocaleTimeString()}
-              </time>
+                <span className="wd-incident-device">{alert.deviceName}</span>
+                <span className="wd-incident-event">{alertLabel(alert)}</span>
+                <time
+                  className="wd-incident-item-time"
+                  dateTime={alert.createdAt}
+                  title={new Date(alert.createdAt).toLocaleString()}
+                >
+                  {new Date(alert.createdAt).toLocaleTimeString()}
+                </time>
+              </button>
             </li>
           ))}
         </ul>

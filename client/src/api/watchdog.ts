@@ -133,7 +133,8 @@ export interface Alert {
   subType: string | null;
   eventTimeUtc: string | null;
   createdAt: string;
-  groupId: string;
+  /** Incident group id; null/empty on legacy alerts, which are singletons. */
+  groupId: string | null;
 }
 
 /** A page of alerts plus an optional cursor for the next page. */
@@ -584,10 +585,13 @@ export function groupAlerts(alerts: Alert[]): AlertGroup[] {
   const groups: AlertGroup[] = [];
   const byId = new Map<string, AlertGroup>();
   for (const alert of alerts) {
-    let group = byId.get(alert.groupId);
+    // Legacy alerts without a group are singletons keyed by their own id,
+    // which the Vault detail endpoint also accepts.
+    const groupId = alert.groupId?.trim() ? alert.groupId : alert.id;
+    let group = byId.get(groupId);
     if (!group) {
-      group = { groupId: alert.groupId, latestAt: alert.createdAt, alerts: [] };
-      byId.set(alert.groupId, group);
+      group = { groupId, latestAt: alert.createdAt, alerts: [] };
+      byId.set(groupId, group);
       groups.push(group);
     }
     group.alerts.push(alert);

@@ -166,6 +166,111 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
 
   const activeDevices = devices.filter((d) => !isRemoved(d))
 
+  // Arriving from Alerts/Home: show the opened incident at the top, snapshot
+  // and clip first, instead of making the user hunt for its row in the list.
+  const focusedDetail =
+    detail && initialGroupId && detail.groupId === initialGroupId ? detail : null
+  const detailPanel = detail ? (
+    <div className="wd-vault-detail">
+      <p className="wd-state-sub">{detail.mediaNote}</p>
+      {detail.media?.length ? (
+        <div className="wd-vault-media">
+          {detail.media.map((item) => (
+            <figure key={item.id} className="wd-vault-media-item">
+              {item.status === 'ready' && item.kind === 'snapshot' ? (
+                <img
+                  src={incidentMediaUrl(detail.groupId, item.id)}
+                  alt={`${item.deviceName} snapshot`}
+                  loading="lazy"
+                />
+              ) : item.status === 'ready' && item.kind === 'clip' ? (
+                <video
+                  src={incidentMediaUrl(detail.groupId, item.id)}
+                  controls
+                  preload="metadata"
+                  aria-label={`${item.deviceName} clip`}
+                />
+              ) : (
+                <div className="wd-vault-media-placeholder">
+                  {item.status === 'pending'
+                    ? 'Media pending'
+                    : 'Media unavailable'}
+                </div>
+              )}
+              <figcaption>
+                <strong>{item.deviceName} · {item.kind}</strong>
+                <span>
+                  {item.status}
+                  {item.unavailableReason ? ` · ${item.unavailableReason}` : ''}
+                  {item.sizeBytes != null
+                    ? ` · ${(item.sizeBytes / 1024 / 1024).toFixed(1)} MB`
+                    : ''}
+                </span>
+                {item.status === 'ready' ? (
+                  <a
+                    href={incidentMediaUrl(detail.groupId, item.id, true)}
+                    download={item.fileName ?? undefined}
+                  >
+                    Download {item.kind}
+                  </a>
+                ) : null}
+              </figcaption>
+            </figure>
+          ))}
+        </div>
+      ) : null}
+      <ol className="wd-vault-timeline">
+        {detail.timeline.map((t, i) => (
+          <li key={i} className="wd-vault-entry">
+            <time dateTime={t.at}>
+              {new Date(t.at).toLocaleString()}
+            </time>
+            <span className="wd-vault-entry-title">{t.title}</span>
+            {t.detail ? (
+              <span className="wd-vault-entry-detail">{t.detail}</span>
+            ) : null}
+          </li>
+        ))}
+      </ol>
+      <div className="wd-vault-actions">
+        <button type="button" className="wd-btn wd-btn-secondary" onClick={copySummary}>
+          {copied ? 'Copied' : 'Copy summary'}
+        </button>
+        <button
+          type="button"
+          className="wd-btn wd-btn-secondary"
+          onClick={() => downloadIncidentExport(detail.groupId, 'json')}
+        >
+          Download JSON
+        </button>
+        <button
+          type="button"
+          className="wd-btn wd-btn-secondary"
+          onClick={() => downloadIncidentExport(detail.groupId, 'csv')}
+        >
+          Download CSV
+        </button>
+        <button
+          type="button"
+          className="wd-btn wd-btn-secondary"
+          onClick={() => downloadIncidentExport(detail.groupId, 'zip')}
+        >
+          Download report ZIP
+        </button>
+        {!detail.mediaNote.startsWith('Sensor-only') ? (
+          <button
+            type="button"
+            className="wd-btn wd-btn-secondary"
+            onClick={requestMedia}
+            disabled={mediaFetching}
+          >
+            {mediaFetching ? 'Fetching…' : 'Fetch media'}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  ) : null
+
   return (
     <section className="wd-card wd-vault" aria-label="Incident Vault">
       <div className="wd-card-head">
@@ -179,6 +284,19 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
           Refresh
         </button>
       </div>
+
+      {focusedDetail ? (
+        <div className="wd-vault-focused" aria-label="Opened incident">
+          <h3>
+            {[...new Set(focusedDetail.alerts.map((a) => a.deviceName))].join(', ') ||
+              'Opened incident'}{' '}
+            · {new Date(focusedDetail.startedAt).toLocaleString()}
+          </h3>
+          {detailPanel}
+        </div>
+      ) : initialGroupId && detailLoading === initialGroupId ? (
+        <p className="wd-state wd-state-loading">Opening incident…</p>
+      ) : null}
 
       <div className="wd-vault-filters">
         <label className="wd-field">
@@ -264,106 +382,7 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
                 </button>
               </div>
 
-              {detail?.groupId === row.groupId ? (
-                <div className="wd-vault-detail">
-                  <ol className="wd-vault-timeline">
-                    {detail.timeline.map((t, i) => (
-                      <li key={i} className="wd-vault-entry">
-                        <time dateTime={t.at}>
-                          {new Date(t.at).toLocaleString()}
-                        </time>
-                        <span className="wd-vault-entry-title">{t.title}</span>
-                        {t.detail ? (
-                          <span className="wd-vault-entry-detail">{t.detail}</span>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ol>
-                  <p className="wd-state-sub">{detail.mediaNote}</p>
-                  {detail.media?.length ? (
-                    <div className="wd-vault-media">
-                      {detail.media.map((item) => (
-                        <figure key={item.id} className="wd-vault-media-item">
-                          {item.status === 'ready' && item.kind === 'snapshot' ? (
-                            <img
-                              src={incidentMediaUrl(detail.groupId, item.id)}
-                              alt={`${item.deviceName} snapshot`}
-                              loading="lazy"
-                            />
-                          ) : item.status === 'ready' && item.kind === 'clip' ? (
-                            <video
-                              src={incidentMediaUrl(detail.groupId, item.id)}
-                              controls
-                              preload="metadata"
-                              aria-label={`${item.deviceName} clip`}
-                            />
-                          ) : (
-                            <div className="wd-vault-media-placeholder">
-                              {item.status === 'pending'
-                                ? 'Media pending'
-                                : 'Media unavailable'}
-                            </div>
-                          )}
-                          <figcaption>
-                            <strong>{item.deviceName} · {item.kind}</strong>
-                            <span>
-                              {item.status}
-                              {item.unavailableReason ? ` · ${item.unavailableReason}` : ''}
-                              {item.sizeBytes != null
-                                ? ` · ${(item.sizeBytes / 1024 / 1024).toFixed(1)} MB`
-                                : ''}
-                            </span>
-                            {item.status === 'ready' ? (
-                              <a
-                                href={incidentMediaUrl(detail.groupId, item.id, true)}
-                                download={item.fileName ?? undefined}
-                              >
-                                Download {item.kind}
-                              </a>
-                            ) : null}
-                          </figcaption>
-                        </figure>
-                      ))}
-                    </div>
-                  ) : null}
-                  <div className="wd-vault-actions">
-                    <button type="button" className="wd-btn wd-btn-secondary" onClick={copySummary}>
-                      {copied ? 'Copied' : 'Copy summary'}
-                    </button>
-                    <button
-                      type="button"
-                      className="wd-btn wd-btn-secondary"
-                      onClick={() => downloadIncidentExport(detail.groupId, 'json')}
-                    >
-                      Download JSON
-                    </button>
-                    <button
-                      type="button"
-                      className="wd-btn wd-btn-secondary"
-                      onClick={() => downloadIncidentExport(detail.groupId, 'csv')}
-                    >
-                      Download CSV
-                    </button>
-                    <button
-                      type="button"
-                      className="wd-btn wd-btn-secondary"
-                      onClick={() => downloadIncidentExport(detail.groupId, 'zip')}
-                    >
-                      Download report ZIP
-                    </button>
-                    {!detail.mediaNote.startsWith('Sensor-only') ? (
-                      <button
-                        type="button"
-                        className="wd-btn wd-btn-secondary"
-                        onClick={requestMedia}
-                        disabled={mediaFetching}
-                      >
-                        {mediaFetching ? 'Fetching…' : 'Fetch media'}
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
+              {detail?.groupId === row.groupId && !focusedDetail ? detailPanel : null}
             </li>
           ))}
         </ul>

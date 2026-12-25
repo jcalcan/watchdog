@@ -170,6 +170,26 @@ describe('IncidentVault', () => {
     expect(screen.getByRole('button', { name: 'Fetch media' })).toBeInTheDocument()
   })
 
+  it('arriving with initialGroupId shows that incident at the top, media included', async () => {
+    // List does not contain the opened incident (older than the first page):
+    // the focused panel must still show snapshot, clip, and timeline.
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse(detail))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    render(
+      <IncidentVault devices={[device]} onSessionExpired={() => {}} initialGroupId="g1" />,
+    )
+
+    expect(await screen.findByLabelText('Opened incident')).toBeInTheDocument()
+    expect(screen.getByAltText('Indoor cam snapshot')).toBeInTheDocument()
+    expect(screen.getByLabelText('Indoor cam clip')).toBeInTheDocument()
+    expect(screen.getAllByText('Contact opened').length).toBeGreaterThan(0)
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/api/vault/incidents/g1')
+  })
+
   it('summary text is shareable and honest about media', () => {
     const text = incidentSummaryText({
       ...detail,
