@@ -41,10 +41,11 @@ export function BetaInvite() {
           <h2>Before you sign in</h2>
         </div>
         <ol className="wd-state-sub">
-          <li>Sign in below with the exact email this invite was sent to. We email a code, no password.</li>
-          <li>Follow the setup checklist. When it is time to connect Ring, Ring shows its own sharing screen.</li>
-          <li>On that screen, pick the devices Watchdog may see. Only devices covered by your Ring plan can be shared.</li>
-          <li>Turn on phone alerts, send the test alert, then trigger a device and watch one grouped alert arrive.</li>
+          <li>Open the Ring test link you were sent separately, tap Log in with Ring, and sign in with the exact email this invite was sent to. This authorizes your Ring account for the staging beta. There is no Add by email step.</li>
+          <li>Open the Ring app, go to the Ring Appstore, open Watchdog, and share devices on Ring's own sharing screen. Start with a few plan covered devices, you can add more later. If Watchdog is not visible, step 1 is not finished for that Ring account.</li>
+          <li>Sign in below with that same exact email. We email a 6 digit code, no password. Use the code here, especially in the installed app, because email links open your browser.</li>
+          <li>Follow the setup checklist, install Watchdog if prompted, turn on phone alerts, and send the test alert.</li>
+          <li>Trigger a device, watch one grouped alert arrive, then send feedback in Settings, Beta feedback.</li>
         </ol>
         <p className="wd-state-sub">
           This is a small staging beta, not a public launch. Watchdog is an

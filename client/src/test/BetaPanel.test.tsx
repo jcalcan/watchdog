@@ -93,7 +93,8 @@ describe('BetaInvite landing', () => {
     window.history.replaceState(null, '', '/beta?code=beta_abc')
     render(<BetaInvite />)
     expect(screen.getByText(/before you sign in/i)).toBeInTheDocument()
-    expect(screen.getByText(/only devices covered by your ring plan/i)).toBeInTheDocument()
+    expect(screen.getByText(/log in with ring/i)).toBeInTheDocument()
+    expect(screen.getByText(/ring appstore, open watchdog/i)).toBeInTheDocument()
     expect(screen.getByText(/join the watchdog beta/i)).toBeInTheDocument()
   })
 

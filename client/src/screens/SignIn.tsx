@@ -46,7 +46,7 @@ export function SignIn({ sessionExpiredMessage, returnPath, inviteCode }: SignIn
     event.preventDefault()
     setStatus('loading')
     try {
-      await requestMagicLink(email, returnPath ?? undefined, inviteCode ?? undefined)
+      await requestMagicLink(email.trim(), returnPath ?? undefined, inviteCode ?? undefined)
       // Neutral outcome: we never branch on whether the account exists.
       setStatus('sent')
     } catch {
@@ -59,7 +59,7 @@ export function SignIn({ sessionExpiredMessage, returnPath, inviteCode }: SignIn
     event.preventDefault()
     setCodeStatus('verifying')
     try {
-      const boundReturnPath = await verifySignInCode(email, code)
+      const boundReturnPath = await verifySignInCode(email.trim(), code)
       // Session cookie is set in this app/browser now. Reload into the bound
       // return path (e.g. a pending Ring claim) or the dashboard so the app
       // re-checks the session and renders signed in.
@@ -144,6 +144,16 @@ export function SignIn({ sessionExpiredMessage, returnPath, inviteCode }: SignIn
                   {codeStatus === 'verifying' ? 'Signing in…' : 'Sign in with code'}
                 </button>
               </form>
+              <p className="wd-state-sub">
+                No code after a minute, wrong email, or code expired? Check spam, then{' '}
+                <button
+                  type="button"
+                  className="wd-btn"
+                  onClick={() => { setStatus('idle'); setCode(''); setCodeStatus('idle') }}
+                >
+                  change email or request a new code
+                </button>
+              </p>
             </>
           ) : (
             <form className="wd-form" onSubmit={handleSubmit}>

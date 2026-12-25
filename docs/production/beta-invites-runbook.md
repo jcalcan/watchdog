@@ -4,9 +4,11 @@ Ring staging allows **10 test users total**. The owner uses 1, so Watchdog
 caps beta invites at **9** by default. Two gates must both pass for a tester:
 
 1. **Watchdog invite** (this system): single-use, expiring, bound to one email.
-2. **Ring Developer Portal test user** (manual, Ring side): the tester's Ring
-   account email must be added as a staging test user, or Ring will not let
-   them connect/share devices with the staging app.
+2. **Ring Developer Portal test authorization** (tester does this): there is
+   no Add by email control. The tester opens the Portal Test link, taps Log
+   in with Ring, and signs in with their Ring account. That authorizes that
+   account for staging, only then is Watchdog visible in their Ring app
+   Appstore to connect/share devices.
 
 ## One-time setup (Render env, names only in git)
 
@@ -28,17 +30,19 @@ so the gate never reveals whether an account or invite exists.
 
 ## Inviting a tester (for example David)
 
-1. **Ring portal first:** Ring Developer Console, Watchdog for Ring, Manage,
-   Test users. Add the email of the Ring account the tester will connect.
-   Watch the count, 10 maximum. This step is manual, there is no API for it.
+1. **Ring portal link first:** copy the Test page link from Ring Developer
+   Console, Watchdog, Test. Tester taps Log in with Ring and authorizes
+   their own Ring account. Watch the count, 10 maximum.
 2. **Watchdog invite:** sign in as admin, Settings, Beta invites, enter the
    tester's email, Create invite. Copy the invite link immediately, it is
    shown once. Only its hash is stored.
-3. **Send the link** to the tester through your normal channel. Tell them:
-   - Sign in with the exact email the invite was sent to.
-   - The setup checklist walks through connecting Ring and picking which
-     devices to share. Only Ring-plan-covered devices can be shared.
-   - Enable phone alerts and send the test alert.
+3. **Send both links together** through your normal channel, Portal Test
+   link plus Watchdog invite link. Tell them, in order:
+   - Portal link, Log in with Ring, exact invited email.
+   - Ring app, Ring Appstore, Watchdog, share a few plan covered devices.
+     Not visible means Portal authorization used a different account.
+   - Watchdog invite, sign in same exact email with emailed code.
+   - Install if prompted, enable phone alerts, send test alert.
    - Send feedback from Settings, Beta feedback, whenever something breaks
      or confuses them.
 4. **Watch status** in Settings, Beta invites: pending, redeemed, revoked,
@@ -53,7 +57,7 @@ so the gate never reveals whether an account or invite exists.
 - Feedback is household-scoped, included in the tester's own data export, and
   deleted when they delete their account. Their redeemed invite row is
   deleted with the account too, freeing the slot. Remove them from Ring
-  portal test users separately if they leave the beta.
+  Portal Test authorized users separately if they leave the beta.
 
 ## Safety notes
 

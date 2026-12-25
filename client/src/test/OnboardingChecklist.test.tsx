@@ -116,4 +116,10 @@ describe('OnboardingChecklist', () => {
     expect(await screen.findByText(/Add to Home Screen/i)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /enable phone alerts/i })).not.toBeInTheDocument()
   })
+  it('shows Android manual install fallback when no prompt fires', async () => {
+    globalThis.fetch = vi.fn(async () => json(statusBody())) as unknown as typeof fetch
+    render(<OnboardingChecklist onSessionExpired={() => {}} onSignOut={() => {}} />)
+    expect(await screen.findByText(/Chrome menu, Install app/i)).toBeInTheDocument()
+  })
+
 })

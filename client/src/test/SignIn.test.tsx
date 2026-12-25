@@ -121,4 +121,14 @@ describe('SignIn (R1)', () => {
     ).toBeInTheDocument()
     expect(screen.getByLabelText(/sign-in code/i)).toBeInTheDocument()
   })
+  it('lets tester change email or request a new code after sending', async () => {
+    const user = userEvent.setup()
+    render(<SignIn />)
+    await user.type(screen.getByLabelText(/email/i), 'wrong@example.com')
+    await user.click(screen.getByRole('button', { name: /send sign-in code/i }))
+    await user.click(await screen.findByRole('button', { name: /change email or request a new code/i }))
+    expect(screen.getByLabelText(/email/i)).toHaveValue('wrong@example.com')
+    expect(screen.getByRole('button', { name: /send sign-in code/i })).toBeInTheDocument()
+  })
+
 })

@@ -89,7 +89,7 @@ export function OnboardingChecklist({ onSessionExpired, onSignOut }: OnboardingC
       const next = await enablePush()
       setPushState(next)
       if (next === 'subscribed') {
-        setMessage('Phone alerts are on for this device. Send a test alert to confirm.')
+        setMessage('Phone alerts are on for this device. Send a test alert to confirm, then tell us how setup felt in Settings, Beta feedback.')
       }
       await refresh()
     } catch (err: unknown) {
@@ -134,7 +134,7 @@ export function OnboardingChecklist({ onSessionExpired, onSignOut }: OnboardingC
         ? 'Connected.'
         : status.linkState === 'needs_relink'
           ? 'Connection needs to be renewed from the Ring app.'
-          : 'Start from the Watchdog listing in the Ring app, then share your devices.',
+          : 'First finish the Ring test link, Log in with Ring with this same email. Then Ring app, Ring Appstore, Watchdog, share a few plan covered devices. Not visible means the test link step is not done for that account.',
     },
     {
       label: 'Find your devices',
@@ -196,9 +196,11 @@ export function OnboardingChecklist({ onSessionExpired, onSignOut }: OnboardingC
       {nextStep === 2 ? (
         pushState === 'ios-install' || (isIos() && !isStandalone()) ? (
           <p className="wd-state-sub" role="status">
-            On iPhone or iPad, Apple requires one extra step: tap Share, then
-            Add to Home Screen, open Watchdog from your Home Screen, sign in
-            with the code from your email if asked, then tap Enable phone alerts.
+            On iPhone or iPad, use Safari, not Chrome: tap Share, then Add to
+            Home Screen, open Watchdog from your Home Screen, sign in with
+            the same email and code from your email if asked, then tap Enable
+            phone alerts. Do not delete the Home Screen icon later, alerts
+            are tied to it.
           </p>
         ) : pushState === 'denied' ? (
           <p className="wd-state-sub" role="status">
@@ -216,6 +218,7 @@ export function OnboardingChecklist({ onSessionExpired, onSignOut }: OnboardingC
             Phone alerts are not configured on the server yet. Email alerts still work.
           </p>
         ) : (
+          <>
           <button
             type="button"
             className="wd-btn wd-btn-primary"
@@ -230,6 +233,14 @@ export function OnboardingChecklist({ onSessionExpired, onSignOut }: OnboardingC
                   : 'Install Watchdog and enable phone alerts'
                 : 'Enable phone alerts'}
           </button>
+          {isAndroid() && !installPrompt && !isStandalone() ? (
+            <p className="wd-state-sub" role="status">
+              No install prompt? You can enable alerts now, then install from
+              Chrome menu, Install app or Add to Home screen, and sign in
+              with the same email and code if asked.
+            </p>
+          ) : null}
+          </>
         )
       ) : null}
 
