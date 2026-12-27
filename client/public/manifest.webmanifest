@@ -1,5 +1,5 @@
 {
-  "name": "Watchdog for Ring",
+  "name": "Watchdog",
   "short_name": "Watchdog",
   "description": "Verified alerts and device health for your Ring account. Independent project, not endorsed by Ring.",
   "id": "/",

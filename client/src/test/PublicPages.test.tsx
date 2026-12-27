@@ -41,7 +41,7 @@ describe('public pages', () => {
     expect(screen.getByText(/deleted after 90 days by/)).toBeInTheDocument()
     unmount()
     render(<SupportPage />)
-    expect(screen.getAllByRole('link', { name: 'support@watchdogforring.com' }).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole('link', { name: 'support@watchdogalerts.app' }).length).toBeGreaterThan(0)
     expect(screen.getByText(/never send your Ring password/i)).toBeInTheDocument()
     expect(screen.getByText(/Camera battery shows not reported/i)).toBeInTheDocument()
   })

@@ -68,6 +68,20 @@ public class AddIdentityEmailWiringTests
     }
 
     [Fact]
+    public void Ses_without_aws_credentials_fails_closed()
+    {
+        var services = BaseServices();
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => services.AddIdentity(isDevelopment: false, email: new EmailProviderConfig
+            {
+                Provider = "ses",
+                AwsRegion = "us-east-1",
+                FromAddress = "noreply@watchdog.example",
+            }));
+        Assert.Contains("AWS_ACCESS_KEY_ID", ex.Message);
+    }
+
+    [Fact]
     public void Unknown_provider_fails_closed()
     {
         var services = BaseServices();

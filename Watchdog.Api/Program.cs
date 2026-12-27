@@ -166,8 +166,8 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
             AwsRegion = Config("AWS_REGION"),
             FromAddress = Config("EMAIL_FROM_ADDRESS"),
             FromName = Config("EMAIL_FROM_NAME"),
-            // AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are read by the AWS SDK
-            // from the environment; the app never reads or logs them.
+            AwsAccessKeyId = Config("AWS_ACCESS_KEY_ID"),
+            AwsSecretAccessKey = Config("AWS_SECRET_ACCESS_KEY"),
         });
     builder.Services.AddScoped<Watchdog.Api.Auth.CurrentSession>();
 

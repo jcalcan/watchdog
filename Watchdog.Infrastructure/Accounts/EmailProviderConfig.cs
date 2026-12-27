@@ -14,6 +14,12 @@ public sealed class EmailProviderConfig
     /// <summary>AWS_REGION (required for SES).</summary>
     public string? AwsRegion { get; set; }
 
+    /// <summary>AWS_ACCESS_KEY_ID (required for SES on Render; no IMDS).</summary>
+    public string? AwsAccessKeyId { get; set; }
+
+    /// <summary>AWS_SECRET_ACCESS_KEY (required for SES on Render; never logged).</summary>
+    public string? AwsSecretAccessKey { get; set; }
+
     /// <summary>EMAIL_FROM_ADDRESS — a verified SES identity (required for SES).</summary>
     public string? FromAddress { get; set; }
 

@@ -1,9 +1,9 @@
 import Footer from '../components/Footer'
 
 export const FOUNDING_LIST_URL = 'https://watchdog-for-ring.kit.com/founding-list'
-export const SUPPORT_EMAIL = 'support@watchdogforring.com'
-// Placeholder until Juan sets the launch date and has the text reviewed.
-export const LEGAL_EFFECTIVE_DATE = '[Effective date to be set at launch]'
+export const SUPPORT_EMAIL = 'support@watchdogalerts.app'
+// Production legal pages effective at public domain launch.
+export const LEGAL_EFFECTIVE_DATE = 'December 26, 2026'
 
 function PublicShell({ children }: { children: React.ReactNode }) {
   return (

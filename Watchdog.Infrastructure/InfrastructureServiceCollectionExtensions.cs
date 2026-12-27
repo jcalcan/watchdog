@@ -12,6 +12,7 @@ using Watchdog.Core.Ring;
 using Watchdog.Core.Security;
 using Watchdog.Core.Webhooks;
 using Watchdog.Core.Vault;
+using Amazon.Runtime;
 using Amazon.SimpleEmailV2;
 using Watchdog.Infrastructure.Accounts;
 using Watchdog.Infrastructure.Health;
@@ -268,11 +269,19 @@ public static class InfrastructureServiceCollectionExtensions
                     "AWS_REGION is required when EMAIL_PROVIDER=ses.");
             }
 
+            if (string.IsNullOrWhiteSpace(email.AwsAccessKeyId) ||
+                string.IsNullOrWhiteSpace(email.AwsSecretAccessKey))
+            {
+                throw new InvalidOperationException(
+                    "AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required when EMAIL_PROVIDER=ses.");
+            }
+
             services.AddSingleton(options);
-            // The SES client resolves region + credentials from the standard AWS
-            // environment (AWS_REGION / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY).
+            // Explicit credentials: Render has no EC2 instance metadata service,
+            // so relying on the SDK default chain can fall through to IMDS.
             services.AddSingleton<IAmazonSimpleEmailServiceV2>(
                 _ => new AmazonSimpleEmailServiceV2Client(
+                    new BasicAWSCredentials(email.AwsAccessKeyId, email.AwsSecretAccessKey),
                     Amazon.RegionEndpoint.GetBySystemName(email.AwsRegion)));
             services.AddSingleton<IEmailSender, SesEmailSender>();
             return services;
