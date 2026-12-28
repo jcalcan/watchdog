@@ -97,7 +97,7 @@ public sealed class IdentityService
         // before. A NEW email needs a valid invite bound to that exact email;
         // anything else gets no link (and the caller still sees neutral 202).
         Guid? betaInviteId = null;
-        if (_betaOptions.InviteOnly && !_betaOptions.IsAdmin(email)
+        if (_betaOptions.InviteOnly && !_betaOptions.BypassesInviteGate(email)
             && await _store.FindUserByEmailAsync(email, cancellationToken) is null)
         {
             var invite = _betaStore is null
@@ -233,7 +233,7 @@ public sealed class IdentityService
         // time. Checked before consuming anything, so a revoked/expired invite
         // fails neutrally and creates no account. Existing users unaffected.
         var spendInvite = user is null && _betaOptions.InviteOnly
-            && !_betaOptions.IsAdmin(token.Email);
+            && !_betaOptions.BypassesInviteGate(token.Email);
         if (spendInvite)
         {
             if (_betaStore is null || token.BetaInviteId is null

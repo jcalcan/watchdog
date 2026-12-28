@@ -13,6 +13,11 @@ namespace Watchdog.Core.Beta;
 ///   BETA_MAX_INVITES=9             cap on pending+redeemed invites (Ring
 ///                                  staging allows 10 test users, owner uses 1)
 ///   BETA_INVITE_LIFETIME_DAYS=14   invite expiry
+///
+/// Ring certification reviewers sign in from Ring-controlled test accounts
+/// (@certagent.developer.ring.com). That exact domain bypasses invite-only
+/// so validation and certification can complete while public signup stays
+/// gated. Email-code verification still applies; no admin rights are granted.
 /// </summary>
 public sealed class BetaOptions
 {
@@ -30,6 +35,16 @@ public sealed class BetaOptions
 
     public bool IsAdmin(string? email) =>
         email is not null && AdminEmailSet.Contains(IdentityService.Normalize(email));
+
+    public bool IsRingReviewer(string? email)
+    {
+        if (email is null) return false;
+        var normalized = IdentityService.Normalize(email);
+        var at = normalized.LastIndexOf('@');
+        return at > 0 && normalized[(at + 1)..] == "certagent.developer.ring.com";
+    }
+
+    public bool BypassesInviteGate(string? email) => IsAdmin(email) || IsRingReviewer(email);
 
     public BetaOptions Normalized()
     {

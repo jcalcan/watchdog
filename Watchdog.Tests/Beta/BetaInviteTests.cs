@@ -80,6 +80,25 @@ public class BetaInviteTests
         await SignInAsync(factory, Admin);
     }
 
+    [Fact]
+    public async Task Ring_reviewer_domain_bypasses_invite_only_without_admin_rights()
+    {
+        using var factory = new IdentityTestFactory(betaInviteOnly: true, betaAdminEmails: Admin);
+
+        var reviewer = await SignInAsync(factory, "reviewer@certagent.developer.ring.com");
+        var status = await reviewer.Client.GetFromJsonAsync<BetaStatus>("/api/beta/status");
+        Assert.False(status!.IsAdmin);
+        Assert.True(status.InviteOnly);
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await reviewer.Client.GetAsync("/api/beta/admin/invites")).StatusCode);
+
+        // Lookalike domains do not bypass.
+        var lookalike = NewClient(factory);
+        await lookalike.PostAsJsonAsync("/auth/request-link",
+            new { email = "reviewer@certagent.developer.ring.com.evil.example" });
+        Assert.Null(factory.Email.LastCodeFor("reviewer@certagent.developer.ring.com.evil.example"));
+    }
+
     private sealed record BetaStatus(bool IsAdmin, bool InviteOnly, int MaxInvites);
 
     [Fact]
