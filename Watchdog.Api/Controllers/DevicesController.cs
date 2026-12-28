@@ -50,6 +50,7 @@ public sealed class DevicesController : ControllerBase
     /// dashboard populates without the user relinking.
     /// </summary>
     [HttpGet]
+    [RequireCaregiverPermission(CaregiverPermission.Health)]
     public async Task<IActionResult> List(CancellationToken cancellationToken)
     {
         var devices = await _queries.GetDevicesAsync(_current.HouseholdId, cancellationToken);
@@ -96,6 +97,7 @@ public sealed class DevicesController : ControllerBase
     /// (household, ring device id), so repeated refreshes never duplicate a device.
     /// </summary>
     [HttpPost("refresh")]
+    [RequireOwner]
     public async Task<IActionResult> Refresh(CancellationToken cancellationToken)
     {
         try
@@ -156,6 +158,7 @@ public sealed class DevicesController : ControllerBase
     /// enforces CSRF on mutating calls. Returns refreshed device list.
     /// </summary>
     [HttpPut("{id:guid}/power-source")]
+    [RequireOwner]
     public async Task<IActionResult> SetPowerSource(
         Guid id, [FromBody] PowerSourceRequest request, CancellationToken cancellationToken)
     {
@@ -204,6 +207,7 @@ public sealed class DevicesController : ControllerBase
 
     /// <summary>Returns a device's health samples in sampled_at order for charting.</summary>
     [HttpGet("{id:guid}/health")]
+    [RequireCaregiverPermission(CaregiverPermission.Health)]
     public async Task<IActionResult> Health(
         Guid id,
         [FromQuery] DateTimeOffset? from,
@@ -234,6 +238,7 @@ public sealed class DevicesController : ControllerBase
 
     /// <summary>Returns a device's battery / online / signal history series for charting.</summary>
     [HttpGet("{id:guid}/history")]
+    [RequireCaregiverPermission(CaregiverPermission.Health)]
     public async Task<IActionResult> History(
         Guid id,
         [FromQuery] DateTimeOffset? from,

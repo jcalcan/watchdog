@@ -50,6 +50,7 @@ public sealed class AccountController : ControllerBase
     /// though it changes nothing.
     /// </summary>
     [HttpPost("export")]
+    [RequireOwner]
     public async Task<IActionResult> Export(CancellationToken cancellationToken)
     {
         var data = await _account.GetExportAsync(
@@ -145,6 +146,7 @@ public sealed class AccountController : ControllerBase
 
     /// <summary>POST /api/account/delete/request-code — email a deletion code.</summary>
     [HttpPost("delete/request-code")]
+    [RequireOwner]
     public async Task<IActionResult> RequestDeletionCode(CancellationToken cancellationToken)
     {
         var outcome = await _account.RequestDeletionCodeAsync(
@@ -179,6 +181,7 @@ public sealed class AccountController : ControllerBase
     /// account and both cookies are cleared.
     /// </summary>
     [HttpPost("delete")]
+    [RequireOwner]
     public async Task<IActionResult> Delete(
         [FromBody] DeleteAccountBody body, CancellationToken cancellationToken)
     {

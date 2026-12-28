@@ -26,6 +26,7 @@ public sealed class OnboardingController : ControllerBase
 
     /// <summary>GET /api/onboarding/status — the household's onboarding checklist state.</summary>
     [HttpGet("status")]
+    [RequireOwner]
     public async Task<IActionResult> Status(CancellationToken cancellationToken)
     {
         var status = await _queries.GetOnboardingStatusAsync(

@@ -36,6 +36,13 @@ internal sealed class HouseholdMemberConfiguration : IEntityTypeConfiguration<Ho
         builder.Property(m => m.UserId).HasColumnName("user_id").IsRequired();
         builder.Property(m => m.Role).HasColumnName("role").HasConversion<int>().IsRequired();
         builder.Property(m => m.CreatedAt).HasColumnName("created_at").AsUtcTimestamp(_isNpgsql);
+        builder.Property(m => m.CanViewAlerts).HasColumnName("can_view_alerts").IsRequired().HasDefaultValue(true);
+        builder.Property(m => m.CanViewHealth).HasColumnName("can_view_health").IsRequired().HasDefaultValue(true);
+        builder.Property(m => m.CanViewVault).HasColumnName("can_view_vault").IsRequired().HasDefaultValue(false);
+        builder.Property(m => m.CanReceiveAlerts).HasColumnName("can_receive_alerts").IsRequired().HasDefaultValue(false);
+        builder.Property(m => m.RevokedAt).HasColumnName("revoked_at").AsUtcTimestamp(_isNpgsql);
+        builder.Ignore(m => m.IsActive);
+        builder.Ignore(m => m.Permissions);
 
         builder.HasOne(m => m.Household).WithMany().HasForeignKey(m => m.HouseholdId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne(m => m.User).WithMany(u => u.Memberships).HasForeignKey(m => m.UserId).OnDelete(DeleteBehavior.Cascade);
@@ -65,6 +72,7 @@ internal sealed class MagicLinkTokenConfiguration : IEntityTypeConfiguration<Mag
         builder.Property(t => t.CodeHash).HasColumnName("code_hash");
         builder.Property(t => t.CodeAttempts).HasColumnName("code_attempts").IsRequired().HasDefaultValue(0);
         builder.Property(t => t.BetaInviteId).HasColumnName("beta_invite_id");
+        builder.Property(t => t.CaregiverInviteId).HasColumnName("caregiver_invite_id");
 
         builder.HasIndex(t => t.TokenHash).IsUnique().HasDatabaseName("ux_magic_link_tokens_token_hash");
         builder.HasIndex(t => t.Email).HasDatabaseName("ix_magic_link_tokens_email");

@@ -51,6 +51,12 @@ public sealed class PushController : ControllerBase
     public async Task<IActionResult> Subscribe(
         [FromBody] SubscribeBody body, CancellationToken cancellationToken)
     {
+        if (_current.IsCaregiver && !(_current.Membership?.Permissions.CanReceiveAlerts ?? false))
+        {
+            return Problem(title: "Alerts not shared",
+                detail: "The household owner has not enabled alert delivery for your caregiver account.",
+                statusCode: StatusCodes.Status403Forbidden);
+        }
         if (!_push.IsConfigured)
         {
             return Problem(title: "Web push is not configured on the server",

@@ -210,8 +210,19 @@ public sealed class AuthController : ControllerBase
     /// <summary>Returns the current session's household, or 401 if not signed in.</summary>
     [HttpGet("me")]
     [RequireSession]
-    public IActionResult Me() =>
-        Ok(new { userId = _current.UserId, householdId = _current.HouseholdId });
+    public IActionResult Me() => Ok(new
+    {
+        userId = _current.UserId,
+        householdId = _current.HouseholdId,
+        role = _current.IsCaregiver ? "caregiver" : "owner",
+        permissions = new
+        {
+            canViewAlerts = _current.Membership?.Permissions.CanViewAlerts ?? true,
+            canViewHealth = _current.Membership?.Permissions.CanViewHealth ?? true,
+            canViewVault = _current.Membership?.Permissions.CanViewVault ?? true,
+            canReceiveAlerts = _current.Membership?.Permissions.CanReceiveAlerts ?? true,
+        },
+    });
 
     private static string NewCsrfToken()
     {

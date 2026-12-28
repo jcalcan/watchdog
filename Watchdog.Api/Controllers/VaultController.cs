@@ -40,6 +40,7 @@ public sealed class VaultController : ControllerBase
 
     /// <summary>Filtered incident list, newest first.</summary>
     [HttpGet("incidents")]
+    [RequireCaregiverPermission(CaregiverPermission.Vault)]
     public async Task<IActionResult> Incidents(
         [FromQuery] Guid? deviceId,
         [FromQuery] string? eventType,
@@ -62,6 +63,7 @@ public sealed class VaultController : ControllerBase
 
     /// <summary>One incident's timeline detail, or 404 outside the household.</summary>
     [HttpGet("incidents/{groupId:guid}")]
+    [RequireCaregiverPermission(CaregiverPermission.Vault)]
     public async Task<IActionResult> Incident(Guid groupId, CancellationToken cancellationToken)
     {
         var detail = await _queries.GetIncidentDetailAsync(
@@ -74,6 +76,7 @@ public sealed class VaultController : ControllerBase
     /// default for the dashboard player; ?download=true forces attachment.
     /// </summary>
     [HttpGet("incidents/{groupId:guid}/media/{mediaId:guid}")]
+    [RequireCaregiverPermission(CaregiverPermission.Vault)]
     public async Task<IActionResult> Media(
         Guid groupId, Guid mediaId, [FromQuery] bool download,
         CancellationToken cancellationToken)
@@ -127,6 +130,7 @@ public sealed class VaultController : ControllerBase
     /// bounded fetch window.
     /// </summary>
     [HttpPost("incidents/{groupId:guid}/media/fetch")]
+    [RequireOwner]
     public async Task<IActionResult> FetchMedia(Guid groupId, CancellationToken cancellationToken)
     {
         var detail = await _queries.GetIncidentDetailAsync(
@@ -152,6 +156,7 @@ public sealed class VaultController : ControllerBase
     /// timelines are preserved. Requires typed "DELETE MEDIA".
     /// </summary>
     [HttpPost("media/purge")]
+    [RequireOwner]
     [EnableRateLimiting("auth")]
     public async Task<IActionResult> PurgeMedia(
         [FromBody] PurgeMediaBody body, CancellationToken cancellationToken)
@@ -187,6 +192,7 @@ public sealed class VaultController : ControllerBase
 
     /// <summary>Downloads the incident detail as JSON (default) or CSV timeline.</summary>
     [HttpGet("incidents/{groupId:guid}/export")]
+    [RequireCaregiverPermission(CaregiverPermission.Vault)]
     public async Task<IActionResult> Export(
         Guid groupId, [FromQuery] string? format, CancellationToken cancellationToken)
     {

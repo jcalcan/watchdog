@@ -12,6 +12,12 @@ public sealed class CurrentSession
 {
     public UserSession? Session { get; set; }
 
+    /// <summary>Membership of the session user in the session household, loaded per request.</summary>
+    public HouseholdMember? Membership { get; set; }
+
+    public bool IsOwner => Membership?.Role == HouseholdRole.Owner;
+    public bool IsCaregiver => Membership?.Role == HouseholdRole.Caregiver;
+
     public bool IsAuthenticated => Session is not null;
 
     /// <summary>The acting household id, or throws if unauthenticated (guarded by the auth filter).</summary>

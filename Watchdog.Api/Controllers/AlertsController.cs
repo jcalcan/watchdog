@@ -32,6 +32,7 @@ public sealed class AlertsController : ControllerBase
     /// from a prior response's <c>nextCursor</c> for the next page.
     /// </summary>
     [HttpGet]
+    [RequireCaregiverPermission(CaregiverPermission.Alerts)]
     public async Task<IActionResult> List(
         [FromQuery] int? limit,
         [FromQuery] string? cursor,

@@ -253,6 +253,132 @@ namespace Watchdog.Infrastructure.Migrations
                     b.ToTable("beta_invites", (string)null);
                 });
 
+            modelBuilder.Entity("Watchdog.Core.Domain.CaregiverAudit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("action");
+
+                    b.Property<string>("ActorEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("actor_email");
+
+                    b.Property<Guid>("ActorUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("actor_user_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.Property<string>("TargetEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("target_email");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HouseholdId")
+                        .HasDatabaseName("ix_caregiver_audits_household");
+
+                    b.ToTable("caregiver_audits", (string)null);
+                });
+
+            modelBuilder.Entity("Watchdog.Core.Domain.CaregiverInvite", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset?>("AcceptedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("accepted_at");
+
+                    b.Property<Guid?>("AcceptedUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("accepted_user_id");
+
+                    b.Property<bool>("CanReceiveAlerts")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_receive_alerts");
+
+                    b.Property<bool>("CanViewAlerts")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_view_alerts");
+
+                    b.Property<bool>("CanViewHealth")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_view_health");
+
+                    b.Property<bool>("CanViewVault")
+                        .HasColumnType("boolean")
+                        .HasColumnName("can_view_vault");
+
+                    b.Property<string>("CodeHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("code_hash");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedByEmail")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("created_by_email");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(320)
+                        .HasColumnType("character varying(320)")
+                        .HasColumnName("email");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid>("HouseholdId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("household_id");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("revoked_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CodeHash")
+                        .IsUnique()
+                        .HasDatabaseName("ux_caregiver_invites_code_hash");
+
+                    b.HasIndex("HouseholdId")
+                        .HasDatabaseName("ix_caregiver_invites_household");
+
+                    b.ToTable("caregiver_invites", (string)null);
+                });
+
             modelBuilder.Entity("Watchdog.Core.Domain.Device", b =>
                 {
                     b.Property<Guid>("Id")
@@ -534,6 +660,30 @@ namespace Watchdog.Infrastructure.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<bool>("CanReceiveAlerts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("can_receive_alerts");
+
+                    b.Property<bool>("CanViewAlerts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("can_view_alerts");
+
+                    b.Property<bool>("CanViewHealth")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("can_view_health");
+
+                    b.Property<bool>("CanViewVault")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("can_view_vault");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamptz")
                         .HasColumnName("created_at");
@@ -541,6 +691,10 @@ namespace Watchdog.Infrastructure.Migrations
                     b.Property<Guid>("HouseholdId")
                         .HasColumnType("uuid")
                         .HasColumnName("household_id");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamptz")
+                        .HasColumnName("revoked_at");
 
                     b.Property<int>("Role")
                         .HasColumnType("integer")
@@ -860,6 +1014,10 @@ namespace Watchdog.Infrastructure.Migrations
                     b.Property<Guid?>("BetaInviteId")
                         .HasColumnType("uuid")
                         .HasColumnName("beta_invite_id");
+
+                    b.Property<Guid?>("CaregiverInviteId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("caregiver_invite_id");
 
                     b.Property<int>("CodeAttempts")
                         .ValueGeneratedOnAdd()

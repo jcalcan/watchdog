@@ -89,6 +89,7 @@ public sealed class RingAuthController : ControllerBase
     /// </summary>
     [HttpPost("complete")]
     [RequireSession]
+    [RequireOwner]
     public async Task<IActionResult> Complete([FromBody] CompleteBody body, CancellationToken cancellationToken)
     {
         if (body is null || string.IsNullOrWhiteSpace(body.Nonce))
@@ -124,6 +125,7 @@ public sealed class RingAuthController : ControllerBase
     /// <summary>Unlinks the household's Ring account: clears tokens and stops polling.</summary>
     [HttpPost("unlink")]
     [RequireSession]
+    [RequireOwner]
     public async Task<IActionResult> Unlink(CancellationToken cancellationToken)
     {
         var householdId = _current.HouseholdId;

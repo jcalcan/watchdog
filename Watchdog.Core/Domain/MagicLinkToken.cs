@@ -57,4 +57,7 @@ public class MagicLinkToken
     /// token completes a first sign-in; requesting a link never burns it.
     /// </summary>
     public Guid? BetaInviteId { get; set; }
+
+    /// <summary>Caregiver invite bound to this sign-in request, spent at sign-in completion.</summary>
+    public Guid? CaregiverInviteId { get; set; }
 }

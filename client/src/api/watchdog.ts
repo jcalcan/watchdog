@@ -162,9 +162,18 @@ export const LinkState = {
 export type LinkState = (typeof LinkState)[keyof typeof LinkState];
 
 /** Result of GET /auth/me when signed in. */
+export interface CaregiverPermissions {
+  canViewAlerts: boolean;
+  canViewHealth: boolean;
+  canViewVault: boolean;
+  canReceiveAlerts: boolean;
+}
+
 export interface Me {
   userId: string;
   householdId: string;
+  role?: "owner" | "caregiver";
+  permissions?: CaregiverPermissions;
 }
 
 /** Reads the value of a cookie by name from document.cookie, or null. */
@@ -1008,4 +1017,98 @@ export interface BetaFeedbackItem {
 
 export function fetchBetaFeedback(signal?: AbortSignal): Promise<BetaFeedbackItem[]> {
   return getJson<BetaFeedbackItem[]>("/api/beta/admin/feedback", signal);
+}
+
+// --- Caregiver sharing ------------------------------------------------------
+
+export interface CaregiverInviteRow {
+  id: string;
+  email: string;
+  status: "pending" | "accepted" | "revoked" | "expired";
+  permissions: CaregiverPermissions;
+  createdAt: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+  revokedAt: string | null;
+}
+
+export interface CaregiverRow {
+  memberId: string;
+  email: string;
+  permissions: CaregiverPermissions;
+  since: string;
+  revokedAt: string | null;
+}
+
+export interface CaregiverAuditRow {
+  action: string;
+  actorEmail: string;
+  targetEmail: string;
+  createdAt: string;
+}
+
+export interface CaregiverSharing {
+  invites: CaregiverInviteRow[];
+  caregivers: CaregiverRow[];
+  audit: CaregiverAuditRow[];
+}
+
+export interface HouseholdAccess {
+  householdId: string;
+  role: "owner" | "caregiver";
+  ownerEmail: string;
+  permissions: CaregiverPermissions;
+  current: boolean;
+}
+
+function csrfHeaders(): Record<string, string> {
+  return { "Content-Type": "application/json", "X-CSRF-Token": readCookie("wd_csrf") ?? "" };
+}
+
+async function caregiverMutation(path: string, method: string, body?: unknown): Promise<Response> {
+  const response = await request(path, {
+    method,
+    headers: csrfHeaders(),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!response.ok) {
+    const problem = (await response.json().catch(() => null)) as { detail?: string } | null;
+    throw new Error(problem?.detail ?? `Request failed: ${response.status}`);
+  }
+  return response;
+}
+
+export function fetchCaregiverSharing(signal?: AbortSignal): Promise<CaregiverSharing> {
+  return getJson<CaregiverSharing>("/api/caregivers", signal);
+}
+
+export async function createCaregiverInvite(
+  email: string,
+  permissions: CaregiverPermissions,
+): Promise<{ invitePath: string; expiresAt: string }> {
+  const response = await caregiverMutation("/api/caregivers/invites", "POST", { email, permissions });
+  return (await response.json()) as { invitePath: string; expiresAt: string };
+}
+
+export async function revokeCaregiverInvite(id: string): Promise<void> {
+  await caregiverMutation(`/api/caregivers/invites/${encodeURIComponent(id)}/revoke`, "POST");
+}
+
+export async function updateCaregiverPermissions(
+  memberId: string,
+  permissions: CaregiverPermissions,
+): Promise<void> {
+  await caregiverMutation(`/api/caregivers/${encodeURIComponent(memberId)}/permissions`, "PUT", permissions);
+}
+
+export async function revokeCaregiverAccess(memberId: string): Promise<void> {
+  await caregiverMutation(`/api/caregivers/${encodeURIComponent(memberId)}/revoke`, "POST");
+}
+
+export function fetchHouseholds(signal?: AbortSignal): Promise<HouseholdAccess[]> {
+  return getJson<HouseholdAccess[]>("/api/caregivers/households", signal);
+}
+
+export async function switchHousehold(householdId: string): Promise<void> {
+  await caregiverMutation("/api/caregivers/switch", "POST", { householdId });
 }

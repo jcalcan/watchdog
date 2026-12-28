@@ -153,6 +153,7 @@ export function PrivacyPage() {
         <li>Download all of your household data as one ZIP file from Settings, under Your data. The export includes account details, devices, alerts, incident timelines, health history, notification settings, and Vault snapshots and clips. It never includes Ring tokens, sign-in secrets, or push keys.</li>
         <li>Unlink Ring at any time in Settings, or remove the integration in Ring, which also deletes our stored tokens.</li>
         <li>Turn off push, email, per-device alerts, or use snooze and quiet hours in Settings.</li>
+        <li>Invite a family member or caregiver in Settings only if you choose to. They get view only access to exactly what you select, alerts, device health, Incident Vault, or alert delivery, they need no Ring account, and you can revoke access at any time with immediate effect. Invite, acceptance, permission, and revoke events are recorded in your sharing history. Watchdog does not use facial recognition.</li>
         <li>Delete your account yourself in Settings, under Your data. Deletion requires typing DELETE and entering a code emailed to the account address, and it permanently removes your account, household, devices, alerts, health history, notification settings, phone alert subscriptions, stored Ring tokens, and Vault reports and media. A minimal non-identifying record that a deletion happened, with rough counts and no email or identifiers, is kept. Also remove the Watchdog integration in Ring so Ring stops sharing device data. If you cannot sign in, email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> from the account address for help.</li>
       </ul>
       <h2>Security</h2>
@@ -192,6 +193,7 @@ export function TermsPage() {
         <li>Sign-in is passwordless by email code or link. Keep access to your email account secure, anyone with it can sign in as you.</li>
         <li>Only link Ring devices you own or are authorized to monitor, and tell people in your household that alerts and incident reports are being recorded.</li>
         <li>Do not use Watchdog to stalk, harass, or covertly surveil another person.</li>
+        <li>Caregiver sharing is owner controlled and view only. Only invite people you trust, tell your household who has access, and revoke access when it is no longer needed.</li>
       </ul>
       <h2>Plans and payment</h2>
       <p>

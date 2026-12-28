@@ -165,6 +165,19 @@ public sealed class EfNotificationStore : INotificationStore
             select u.Email).FirstOrDefaultAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyList<string>> GetAlertRecipientEmailsAsync(
+        Guid householdId, CancellationToken cancellationToken = default)
+    {
+        var rows = await (
+            from m in _db.HouseholdMembers.AsNoTracking()
+            where m.HouseholdId == householdId && m.RevokedAt == null
+                && (m.Role == HouseholdRole.Owner
+                    || (m.Role == HouseholdRole.Caregiver && m.CanReceiveAlerts))
+            join u in _db.Users.AsNoTracking() on m.UserId equals u.Id
+            select new { m.Role, u.Email }).ToListAsync(cancellationToken);
+        return rows.OrderBy(r => r.Role).Select(r => r.Email).Distinct().ToList();
+    }
+
     public async Task<IReadOnlyList<IncidentNotification>> GetRecentNotificationsAsync(
         Guid householdId, int limit, CancellationToken cancellationToken = default)
     {
@@ -415,10 +428,19 @@ public sealed class EfNotificationStore : INotificationStore
     }
 
     public async Task<IReadOnlyList<PushSubscription>> GetPushSubscriptionsAsync(
-        Guid householdId, CancellationToken cancellationToken = default) =>
-        await _db.PushSubscriptions
-            .Where(x => x.HouseholdId == householdId)
+        Guid householdId, CancellationToken cancellationToken = default)
+    {
+        // Only owner devices and caregivers the owner enabled alert delivery
+        // for. Revoked caregivers stop receiving push immediately.
+        var allowedUserIds = await _db.HouseholdMembers.AsNoTracking()
+            .Where(m => m.HouseholdId == householdId && m.RevokedAt == null
+                && (m.Role == HouseholdRole.Owner
+                    || (m.Role == HouseholdRole.Caregiver && m.CanReceiveAlerts)))
+            .Select(m => m.UserId).ToListAsync(cancellationToken);
+        return await _db.PushSubscriptions
+            .Where(x => x.HouseholdId == householdId && allowedUserIds.Contains(x.UserId))
             .ToListAsync(cancellationToken);
+    }
 
     public async Task<bool> TryCreatePushDeliveryAsync(
         PushDelivery delivery, CancellationToken cancellationToken = default)

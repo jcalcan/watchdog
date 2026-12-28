@@ -44,6 +44,8 @@ public class WatchdogDbContext : DbContext
     public DbSet<AccountDeletionAudit> AccountDeletionAudits => Set<AccountDeletionAudit>();
     public DbSet<BetaInvite> BetaInvites => Set<BetaInvite>();
     public DbSet<BetaFeedback> BetaFeedback => Set<BetaFeedback>();
+    public DbSet<CaregiverInvite> CaregiverInvites => Set<CaregiverInvite>();
+    public DbSet<CaregiverAudit> CaregiverAudits => Set<CaregiverAudit>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -81,5 +83,7 @@ public class WatchdogDbContext : DbContext
         modelBuilder.ApplyConfiguration(new AccountDeletionAuditConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new BetaInviteConfiguration(isNpgsql));
         modelBuilder.ApplyConfiguration(new BetaFeedbackConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new CaregiverInviteConfiguration(isNpgsql));
+        modelBuilder.ApplyConfiguration(new CaregiverAuditConfiguration(isNpgsql));
     }
 }

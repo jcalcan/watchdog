@@ -74,7 +74,7 @@ export function SignIn({ sessionExpiredMessage, returnPath, inviteCode }: SignIn
       <main className="wd-auth-main">
         <section className="wd-card wd-auth-card" aria-label="Sign in">
           <div className="wd-card-head">
-            <h2>{inviteCode ? 'Join the Watchdog beta' : returnPath?.startsWith('/ring/link') ? 'One step left' : 'Sign in to Watchdog'}</h2>
+            <h2>{inviteCode?.startsWith('care_') ? 'Accept caregiver invite' : inviteCode ? 'Join the Watchdog beta' : returnPath?.startsWith('/ring/link') ? 'One step left' : 'Sign in to Watchdog'}</h2>
           </div>
           {returnPath?.startsWith('/ring/link') ? (
             <p className="wd-state-sub">
@@ -88,8 +88,10 @@ export function SignIn({ sessionExpiredMessage, returnPath, inviteCode }: SignIn
           {inviteCode ? (
             <p className="wd-state-sub">
               Use the exact email this invite was sent to. We email a sign-in
-              code, no password. After signing in, the setup checklist walks
-              you through connecting Ring and choosing which devices to share.
+              code, no password.{' '}
+              {inviteCode.startsWith('care_')
+                ? 'After signing in, you will see the home shared with you.'
+                : 'After signing in, the setup checklist walks you through connecting Ring and choosing which devices to share.'}
             </p>
           ) : null}
           {sessionExpiredMessage ? (

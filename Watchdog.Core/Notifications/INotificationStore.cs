@@ -57,6 +57,9 @@ public interface INotificationStore
     /// <summary>Resolves the owner email for a household, or null if none.</summary>
     Task<string?> GetOwnerEmailAsync(Guid householdId, CancellationToken cancellationToken = default);
 
+    /// <summary>Owner plus active caregivers the owner enabled alert delivery for.</summary>
+    Task<IReadOnlyList<string>> GetAlertRecipientEmailsAsync(Guid householdId, CancellationToken cancellationToken = default);
+
     /// <summary>Lists recent notifications for a household (for the settings/history view).</summary>
     Task<IReadOnlyList<IncidentNotification>> GetRecentNotificationsAsync(
         Guid householdId, int limit, CancellationToken cancellationToken = default);

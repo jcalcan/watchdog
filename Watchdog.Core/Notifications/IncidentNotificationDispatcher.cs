@@ -159,8 +159,8 @@ public sealed class IncidentNotificationDispatcher
             return await SuppressAsync(notification, SuppressionReason.EmailDisabled, now, cancellationToken);
         }
 
-        var email = await _store.GetOwnerEmailAsync(notification.HouseholdId, cancellationToken);
-        if (string.IsNullOrWhiteSpace(email))
+        var recipients = await _store.GetAlertRecipientEmailsAsync(notification.HouseholdId, cancellationToken);
+        if (recipients.Count == 0)
         {
             if (pushCovered > 0)
             {
@@ -176,7 +176,20 @@ public sealed class IncidentNotificationDispatcher
         // Push enqueue above is idempotent, so an email retry never re-pushes.
         try
         {
-            await _email.SendIncidentNotificationAsync(email!, subject, body, cancellationToken);
+            // Owner first, then opted-in caregivers. A caregiver delivery
+            // failure does not block the owner alert; retry only if all fail.
+            var sentAny = false;
+            EmailSendException? lastFailure = null;
+            foreach (var recipient in recipients)
+            {
+                try
+                {
+                    await _email.SendIncidentNotificationAsync(recipient, subject, body, cancellationToken);
+                    sentAny = true;
+                }
+                catch (EmailSendException ex) { lastFailure = ex; }
+            }
+            if (!sentAny && lastFailure is not null) throw lastFailure;
         }
         catch (EmailSendException)
         {

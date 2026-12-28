@@ -158,6 +158,7 @@ if (!string.IsNullOrWhiteSpace(databaseUrl))
         MaxInvites = int.TryParse(Config("BETA_MAX_INVITES"), out var betaMax) ? betaMax : 9,
         InviteLifetimeDays = int.TryParse(Config("BETA_INVITE_LIFETIME_DAYS"), out var betaDays) ? betaDays : 14,
     });
+    builder.Services.AddCaregivers();
     builder.Services.AddIdentity(
         builder.Environment.IsDevelopment(),
         new Watchdog.Infrastructure.Accounts.EmailProviderConfig

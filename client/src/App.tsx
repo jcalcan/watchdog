@@ -14,6 +14,8 @@ import Footer from './components/Footer'
 import SignIn from './screens/SignIn'
 import BetaInvite from './screens/BetaInvite'
 import BetaPanel from './components/BetaPanel'
+import CaregiverPanel from './components/CaregiverPanel'
+import CaregiverInvite from './screens/CaregiverInvite'
 import LinkScreen from './screens/LinkScreen'
 import RingLinkCallback from './screens/RingLinkCallback'
 import { LandingPage, PrivacyPage, SupportPage, TermsPage } from './screens/PublicPages'
@@ -168,6 +170,7 @@ function App() {
   if (path === '/terms') return <TermsPage />
   if (path === '/support') return <SupportPage />
   if (path === '/beta') return <BetaInvite />
+  if (path === '/caregiver') return <CaregiverInvite />
 
   if (auth.status === 'checking') {
     return (
@@ -192,6 +195,11 @@ function App() {
     return <SignIn sessionExpiredMessage={auth.message} />
   }
 
+  const role = auth.me.role ?? 'owner'
+  const isCaregiver = role === 'caregiver'
+  const permissions = auth.me.permissions ?? {
+    canViewAlerts: true, canViewHealth: true, canViewVault: true, canReceiveAlerts: true,
+  }
   const head = TAB_TITLES[tab]
   const currentSelectedDevice = selectedDevice
     ? devices?.find((d) => d.id === selectedDevice.id) ?? selectedDevice
@@ -208,7 +216,9 @@ function App() {
     >
       {tab === 'home' ? (
         <>
-          <OnboardingChecklist onSessionExpired={handleSessionExpired} onSignOut={handleSignOut} />
+          {!isCaregiver ? (
+            <OnboardingChecklist onSessionExpired={handleSessionExpired} onSignOut={handleSignOut} />
+          ) : null}
           <HomeDashboard
             linkState={linkState}
             onNavigate={changeTab}
@@ -222,7 +232,7 @@ function App() {
         </>
       ) : null}
 
-      {tab === 'alerts' ? (
+      {tab === 'alerts' && permissions.canViewAlerts ? (
         <AlertsFeed
           onSessionExpired={handleSessionExpired}
           onOpenIncident={(groupId) => {
@@ -232,7 +242,7 @@ function App() {
         />
       ) : null}
 
-      {tab === 'devices' ? (
+      {tab === 'devices' && permissions.canViewHealth ? (
         <>
           <HealthAttention onSessionExpired={handleSessionExpired} />
           <div className="wd-grid-2">
@@ -268,7 +278,7 @@ function App() {
         </>
       ) : null}
 
-      {tab === 'vault' ? (
+      {tab === 'vault' && permissions.canViewVault ? (
         <IncidentVault
           key={focusIncident ?? 'vault'}
           devices={devices ?? []}
@@ -279,8 +289,10 @@ function App() {
 
       {tab === 'settings' ? (
         <>
-          <OnboardingChecklist onSessionExpired={handleSessionExpired} onSignOut={handleSignOut} />
-          {linkState === null ? (
+          {!isCaregiver ? (
+            <OnboardingChecklist onSessionExpired={handleSessionExpired} onSignOut={handleSignOut} />
+          ) : null}
+          {isCaregiver ? null : linkState === null ? (
             <section className="wd-card" aria-label="Ring link">
               <p className="wd-state wd-state-loading">Loading Ring link status…</p>
             </section>
@@ -290,11 +302,16 @@ function App() {
               onUnlinked={() => setLinkState(LinkState.Unlinked)}
             />
           )}
-          <SnoozeBar devices={devices ?? []} onSessionExpired={handleSessionExpired} />
-          <NotificationSettings
-            devices={devices ?? []}
-            onSessionExpired={handleSessionExpired}
-          />
+          {!isCaregiver ? (
+            <>
+              <SnoozeBar devices={devices ?? []} onSessionExpired={handleSessionExpired} />
+              <NotificationSettings
+                devices={devices ?? []}
+                onSessionExpired={handleSessionExpired}
+              />
+            </>
+          ) : null}
+          <CaregiverPanel role={role} onSessionExpired={handleSessionExpired} />
           <BetaPanel onSessionExpired={handleSessionExpired} />
           <section className="wd-card" aria-label="Account">
             <div className="wd-card-head">
@@ -304,10 +321,12 @@ function App() {
               Sign out
             </button>
           </section>
-          <AccountDangerZone
-            onSessionExpired={handleSessionExpired}
-            onDeleted={handleAccountDeleted}
-          />
+          {!isCaregiver ? (
+            <AccountDangerZone
+              onSessionExpired={handleSessionExpired}
+              onDeleted={handleAccountDeleted}
+            />
+          ) : null}
         </>
       ) : null}
     </AppShell>

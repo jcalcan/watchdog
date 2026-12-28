@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Watchdog.Core.Abstractions;
 using Watchdog.Core.Accounts;
 using Watchdog.Core.Beta;
+using Watchdog.Core.Caregivers;
 using Watchdog.Core.Dashboard;
 using Watchdog.Core.Discovery;
 using Watchdog.Core.Health;
@@ -192,6 +193,14 @@ public static class InfrastructureServiceCollectionExtensions
         services.AddSingleton(options.Normalized());
         services.AddScoped<IBetaStore, EfBetaStore>();
         services.AddScoped<BetaService>();
+        return services;
+    }
+
+    /// <summary>Registers caregiver sharing (owner invites, view-only access).</summary>
+    public static IServiceCollection AddCaregivers(this IServiceCollection services)
+    {
+        services.AddScoped<ICaregiverStore, EfCaregiverStore>();
+        services.AddScoped<CaregiverService>();
         return services;
     }
 

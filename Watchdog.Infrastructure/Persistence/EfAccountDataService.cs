@@ -533,6 +533,10 @@ public sealed class EfAccountDataService : IAccountDataService
         // Explicit scoped deletes, children before parents. Ring tokens die
         // with the link row; nothing here calls Ring, so a Ring outage can
         // never block local deletion.
+        await _db.CaregiverInvites.Where(i => i.HouseholdId == householdId)
+            .ExecuteDeleteAsync(cancellationToken);
+        await _db.CaregiverAudits.Where(a => a.HouseholdId == householdId)
+            .ExecuteDeleteAsync(cancellationToken);
         await _db.BetaFeedback.Where(f => f.HouseholdId == householdId)
             .ExecuteDeleteAsync(cancellationToken);
         await _db.BetaInvites.Where(i => i.RedeemedHouseholdId == householdId)

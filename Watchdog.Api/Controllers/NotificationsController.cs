@@ -64,6 +64,7 @@ public sealed class NotificationsController : ControllerBase
 
     /// <summary>Returns the household's notification preferences + muted devices.</summary>
     [HttpGet]
+    [RequireOwner]
     public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
         var pref = await _store.GetPreferenceAsync(_current.HouseholdId, cancellationToken)
@@ -86,6 +87,7 @@ public sealed class NotificationsController : ControllerBase
 
     /// <summary>Updates the household's notification preferences + muted devices.</summary>
     [HttpPut]
+    [RequireOwner]
     public async Task<IActionResult> Update([FromBody] PreferencesBody body, CancellationToken cancellationToken)
     {
         if (body is null)
@@ -168,6 +170,7 @@ public sealed class NotificationsController : ControllerBase
     /// with the reason, since when, and last sample time. Safe fields only.
     /// </summary>
     [HttpGet("health-summary")]
+    [RequireCaregiverPermission(CaregiverPermission.Health)]
     public async Task<IActionResult> HealthSummary(CancellationToken cancellationToken)
     {
         var rows = await _store.GetHealthAttentionAsync(_current.HouseholdId, cancellationToken);
@@ -177,6 +180,7 @@ public sealed class NotificationsController : ControllerBase
 
     /// <summary>Recent notification outcomes (sent/suppressed/failed) for the history view.</summary>
     [HttpGet("history")]
+    [RequireCaregiverPermission(CaregiverPermission.Alerts)]
     public async Task<IActionResult> History(CancellationToken cancellationToken)
     {
         var rows = await _store.GetRecentNotificationsAsync(_current.HouseholdId, 50, cancellationToken);
@@ -192,6 +196,7 @@ public sealed class NotificationsController : ControllerBase
 
     /// <summary>Currently-active snoozes (household-wide and per-device).</summary>
     [HttpGet("snoozes")]
+    [RequireCaregiverPermission(CaregiverPermission.Alerts)]
     public async Task<IActionResult> Snoozes(CancellationToken cancellationToken)
     {
         var now = _clock.UtcNow;
@@ -212,6 +217,7 @@ public sealed class NotificationsController : ControllerBase
     /// Duration is bounded to <see cref="SnoozeLimits"/>; expiry auto-resumes.
     /// </summary>
     [HttpPost("snoozes")]
+    [RequireOwner]
     public async Task<IActionResult> StartSnooze(
         [FromBody] SnoozeBody body, CancellationToken cancellationToken)
     {
@@ -249,6 +255,7 @@ public sealed class NotificationsController : ControllerBase
 
     /// <summary>Resumes now: cancels the active snooze for a scope (omit deviceId for all).</summary>
     [HttpDelete("snoozes")]
+    [RequireOwner]
     public async Task<IActionResult> CancelSnooze(
         [FromQuery] Guid? deviceId, CancellationToken cancellationToken)
     {

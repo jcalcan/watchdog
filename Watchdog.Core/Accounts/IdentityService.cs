@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Watchdog.Core.Abstractions;
 using Watchdog.Core.Beta;
+using Watchdog.Core.Caregivers;
 using Watchdog.Core.Domain;
 
 namespace Watchdog.Core.Accounts;
@@ -67,10 +68,12 @@ public sealed class IdentityService
     private readonly ILogger<IdentityService> _logger;
     private readonly IBetaStore? _betaStore;
     private readonly BetaOptions _betaOptions;
+    private readonly ICaregiverStore? _caregiverStore;
 
     public IdentityService(
         IIdentityStore store, IEmailSender email, IClock clock, ILogger<IdentityService> logger,
-        IBetaStore? betaStore = null, BetaOptions? betaOptions = null)
+        IBetaStore? betaStore = null, BetaOptions? betaOptions = null,
+        ICaregiverStore? caregiverStore = null)
     {
         _store = store;
         _email = email;
@@ -78,6 +81,7 @@ public sealed class IdentityService
         _logger = logger;
         _betaStore = betaStore;
         _betaOptions = (betaOptions ?? new BetaOptions()).Normalized();
+        _caregiverStore = caregiverStore;
     }
 
     /// <summary>
@@ -97,7 +101,17 @@ public sealed class IdentityService
         // before. A NEW email needs a valid invite bound to that exact email;
         // anything else gets no link (and the caller still sees neutral 202).
         Guid? betaInviteId = null;
-        if (_betaOptions.InviteOnly && !_betaOptions.BypassesInviteGate(email)
+        // A valid caregiver invite is explicit owner consent for this exact
+        // email, so it also satisfies invite-only signup. Bound to the token
+        // and spent only when sign-in completes.
+        Guid? caregiverInviteId = null;
+        if (_caregiverStore is not null && !string.IsNullOrWhiteSpace(inviteCode))
+        {
+            var careInvite = await new CaregiverService(_caregiverStore, _clock)
+                .ValidateInviteAsync(email, inviteCode, cancellationToken);
+            caregiverInviteId = careInvite?.Id;
+        }
+        if (caregiverInviteId is null && _betaOptions.InviteOnly && !_betaOptions.BypassesInviteGate(email)
             && await _store.FindUserByEmailAsync(email, cancellationToken) is null)
         {
             var invite = _betaStore is null
@@ -137,6 +151,7 @@ public sealed class IdentityService
             // Sanitized to a safe app-local path; never stored raw.
             ReturnPath = SanitizeReturnPath(returnPath),
             BetaInviteId = betaInviteId,
+            CaregiverInviteId = caregiverInviteId,
         };
         await _store.AddMagicLinkAsync(token, cancellationToken);
 
@@ -233,7 +248,8 @@ public sealed class IdentityService
         // time. Checked before consuming anything, so a revoked/expired invite
         // fails neutrally and creates no account. Existing users unaffected.
         var spendInvite = user is null && _betaOptions.InviteOnly
-            && !_betaOptions.BypassesInviteGate(token.Email);
+            && !_betaOptions.BypassesInviteGate(token.Email)
+            && token.CaregiverInviteId is null;
         if (spendInvite)
         {
             if (_betaStore is null || token.BetaInviteId is null
@@ -265,13 +281,31 @@ public sealed class IdentityService
                 ?? (await _store.CreateUserWithHouseholdAsync(token.Email, now, cancellationToken)).Household;
         }
 
+        // Caregiver invite: accept atomically, land session in the shared
+        // household (view-only). Caregiver needs no Ring account. If the
+        // invite was revoked/expired/spent since the link was requested, fail
+        // neutrally; the magic-link token is already consumed either way.
+        var sessionHouseholdId = household.Id;
+        if (token.CaregiverInviteId is not null)
+        {
+            var accepted = _caregiverStore is null ? null
+                : await _caregiverStore.TryAcceptInviteAsync(
+                    token.CaregiverInviteId.Value, token.Email, user.Id, now, cancellationToken);
+            if (accepted is null)
+            {
+                _logger.LogWarning("Caregiver invite acceptance failed at sign-in.");
+                return SignInResult.Fail();
+            }
+            sessionHouseholdId = accepted.HouseholdId;
+        }
+
         await _store.TouchLastSignInAsync(user.Id, now, cancellationToken);
 
-        var (sessionToken, session) = await CreateSessionAsync(user.Id, household.Id, now, cancellationToken);
+        var (sessionToken, session) = await CreateSessionAsync(user.Id, sessionHouseholdId, now, cancellationToken);
         // Re-sanitize on the way out as defense in depth: the stored value is
         // already validated, but never trust persisted data to be a safe path.
         return new SignInResult(
-            true, user.Id, household.Id, sessionToken, session.ExpiresAt,
+            true, user.Id, sessionHouseholdId, sessionToken, session.ExpiresAt,
             SanitizeReturnPath(token.ReturnPath));
     }
 
