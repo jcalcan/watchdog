@@ -110,12 +110,14 @@ working target until Ring confirms review duration in writing.
       App Review notes documenting non-obvious features (grouping,
       snooze suppression still records, sensor-only timeline, iOS Home
       Screen push step). Content policy asks for all of this.
-- [ ] Pricing and billing step in portal: plan, tax, payouts decided.
-      Juan states Ring takes 10% per its terms/disclaimer (Dec 24,
-      2026). Founding price $39.99/year per account, not per camera.
-      Still open with Ring: annual plan MRR counting toward Grand
-      Prize, gross vs net MRR, payout timing, trial and Most Popular
-      counting. Do not submit pricing guesses.
+- [ ] Pricing and billing step in portal: Ring bills customers selected
+      Dec 28, 2026, tax interview complete, planned plan $0.99 per device
+      monthly with 3 day free trial that converts unless cancelled.
+      Sensors are free add ons, Ring handles billing, taxes, refunds, and
+      cancellation, customer needs eligible Ring plan. Stripe Connect
+      payout setup blocked by Amazon MFA and locked company name, Shay
+      case 24514221861. Ring fee is 10% of price excluding tax, extra
+      Stripe fee question sent to Shay Dec 29, 2026.
 
 ## Content policy and program requirements
 
@@ -183,7 +185,7 @@ staging with Juan's own 3 devices after the final UI freeze.
 | 8 | Short description | max 125 chars | Draft in Configure section above, 118 chars | Drafted |
 | 9 | Detailed description | max 500 chars, honest limits included | Must include camera battery/signal limit and independent-project line | TODO write |
 | 10 | Features / requirements | 400 / 500 chars | Ring plan for shared devices, iPhone Home Screen step, tested devices only | TODO write |
-| 11 | Developer info | max 600 chars | Independent project, support email, founding price if shown | TODO write |
+| 11 | Developer info | max 600 chars | Independent project, support email, launch price $0.99 per device monthly, 3 day trial | TODO write |
 | 12 | Release notes | max 500 chars | First release summary | TODO write |
 | 13 | Reviewer demo access | Active demo account or demo mode, backend live during review | Demo Ring account with shared devices plus App Review notes: grouping, snooze still records, sensor-only timeline, iOS push step, camera battery limit | TODO set up |
 | 14 | Privacy questionnaire answers | From code facts | Encrypted tokens, hashed sign-in/session, 90-day media retention in Privacy and Terms, Render/SES/S3 subprocessors, self-service export/deletion | Draft from docs |

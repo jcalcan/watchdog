@@ -68,9 +68,12 @@ export function LandingPage() {
           <a className="wd-btn" href="/signin">Sign in</a>
         </div>
         <p className="wd-hero-note">
-          Founding offer: $39.99 per year for founding list members. Watchdog
-          is in development for the Ring Appstore and is not available to the
-          public yet.
+          Planned launch pricing: $0.99 per device per month through Ring
+          billing, with a 3 day free trial that converts to paid unless
+          cancelled before the trial ends. Sensors are free add ons. A Ring
+          plan is required for shared devices. Joining the founding list is
+          free, with no deposit. Watchdog is in development for the Ring
+          Appstore and is not available to the public yet.
         </p>
       </section>
 
@@ -143,6 +146,7 @@ export function PrivacyPage() {
         <li>Ring provides device data, events, snapshots, and clips through the Ring Partner API for devices you share.</li>
         <li>Your browser vendor push service delivers web push notifications if you enable them. Push payloads contain alert text only, no Ring identifiers or media.</li>
         <li>Kit collects founding list signups on its own page under its own policy.</li>
+        <li>Ring handles Watchdog subscription billing, taxes, refunds, and cancellation through Ring billing. Watchdog does not receive or store your payment card details.</li>
       </ul>
       <h2>Retention</h2>
       <ul>
@@ -201,10 +205,13 @@ export function TermsPage() {
       </ul>
       <h2>Plans and payment</h2>
       <p>
-        Pricing, trial, billing, cancellation, and refund terms will be
-        shown before any paid plan starts. The founding offer is $39.99 per
-        year for founding list members. No charge is made for joining the
-        founding list.
+        Watchdog launch pricing is $0.99 per device per month through
+        Ring billing, with a 3 day free trial. The trial converts to a paid
+        subscription automatically unless you cancel before the trial ends.
+        Sensors are free add ons. Ring bills you, collects applicable
+        taxes, and handles refunds and cancellation through Ring. You also
+        need an eligible Ring plan for the devices you share with Watchdog.
+        No charge or deposit is made for joining the founding list.
       </p>
       <h2>Acceptable use</h2>
       <ul>
@@ -261,6 +268,7 @@ export function SupportPage() {
           <li><strong>Sensor incident has no photo:</strong> contact sensors have no camera. Media attaches when a camera or doorbell is part of the same incident.</li>
           <li><strong>Ring device missing:</strong> only devices you shared during linking and covered by your Ring plan appear. Use Refresh devices in Settings after changing sharing in Ring.</li>
           <li><strong>Camera battery shows not reported:</strong> Ring does not share camera or doorbell battery level or signal strength with Watchdog. That is a Ring limit, not a setup error. Watchdog still alerts when the camera goes offline and when it comes back, with how long it was offline. For low battery warnings, turn on low battery alerts in the Ring app. Sensor battery and signal do show in Watchdog where Ring reports them.</li>
+          <li><strong>Billing or cancellation:</strong> Watchdog is $0.99 per device per month through Ring billing after a 3 day free trial that converts to paid unless cancelled before the trial ends. Sensors are free add ons. Manage billing, refunds, and cancellation through Ring. An eligible Ring plan is required for shared devices.</li>
           <li><strong>Old clip missing:</strong> incident snapshot and clip files are deleted after 90 days by default, the timeline record remains. Download reports you want to keep before then.</li>
           <li><strong>Unlink:</strong> Settings in Watchdog, or remove the integration in Ring. Either way our stored Ring tokens are deleted.</li>
         </ul>

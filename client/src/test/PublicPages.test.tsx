@@ -13,7 +13,10 @@ describe('public pages', () => {
     for (const name of ['Verified Alerts', 'Health Guardian', 'Incident Vault', 'Snooze controls', 'Family and caregiver sharing']) {
       expect(screen.getByRole('heading', { name })).toBeInTheDocument()
     }
-    expect(screen.getByText(/\$39\.99 per year/)).toBeInTheDocument()
+    expect(screen.getByText(/\$0\.99 per device per month/)).toBeInTheDocument()
+    expect(screen.getByText(/3 day free trial that converts to paid unless/)).toBeInTheDocument()
+    expect(screen.getByText(/Sensors are free add ons/)).toBeInTheDocument()
+    expect(screen.queryByText(/39\.99/)).not.toBeInTheDocument()
     expect(screen.getAllByText(/not endorsed by Ring/i).length).toBeGreaterThan(0)
     expect(screen.queryByText(/testimonial/i)).not.toBeInTheDocument()
     // Honest Health Guardian promise: Ring confirmed Dec 23, 2026 that
@@ -42,11 +45,15 @@ describe('public pages', () => {
   it('terms and support render with contact', () => {
     const { unmount } = render(<TermsPage />)
     expect(screen.getByText(/not a monitored alarm service/)).toBeInTheDocument()
+    expect(screen.getByText(/Ring bills you, collects applicable/)).toBeInTheDocument()
+    expect(screen.getByText(/No charge or deposit is made for joining the/)).toBeInTheDocument()
+    expect(screen.queryByText(/39\.99/)).not.toBeInTheDocument()
     expect(screen.getByText(/deleted after 90 days by/)).toBeInTheDocument()
     unmount()
     render(<SupportPage />)
     expect(screen.getAllByRole('link', { name: 'support@watchdogalerts.app' }).length).toBeGreaterThan(0)
     expect(screen.getByText(/never send your Ring password/i)).toBeInTheDocument()
     expect(screen.getByText(/Camera battery shows not reported/i)).toBeInTheDocument()
+    expect(screen.getByText(/Manage billing, refunds, and cancellation through Ring/)).toBeInTheDocument()
   })
 })

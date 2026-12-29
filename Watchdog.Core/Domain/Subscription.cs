@@ -1,9 +1,9 @@
 namespace Watchdog.Core.Domain;
 
 /// <summary>
-/// A subscription modeled per Ring account / household (never per camera).
-/// Price and period fields are explicit so MRR reporting can change when Ring
-/// confirms how annual plans and revenue share count.
+/// Ring billed subscription state for a household. Launch pricing is
+/// $0.99 per device monthly with sensors as free add ons, while this record
+/// stores the subscription state Ring reports for the household.
 /// </summary>
 public class Subscription
 {
@@ -22,7 +22,7 @@ public class Subscription
 
     public DateTimeOffset? CurrentPeriodEnd { get; set; }
 
-    /// <summary>True when the founding-offer price applies.</summary>
+    /// <summary>Legacy flag retained for schema compatibility, no founding price is offered.</summary>
     public bool FoundingOffer { get; set; }
 
     // --- Verified subscription_activated fields (notifications/subscription_activated.md) ---
