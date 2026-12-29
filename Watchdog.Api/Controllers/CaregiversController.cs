@@ -3,7 +3,9 @@ using Watchdog.Api.Auth;
 using Watchdog.Core.Abstractions;
 using Watchdog.Core.Accounts;
 using Watchdog.Core.Caregivers;
+using Microsoft.Extensions.Options;
 using Watchdog.Core.Domain;
+using Watchdog.Core.Linking;
 
 namespace Watchdog.Api.Controllers;
 
@@ -31,10 +33,14 @@ public sealed class CaregiversController : ControllerBase
     private readonly CurrentSession _current;
     private readonly IClock _clock;
     private readonly IWebHostEnvironment _env;
+    private readonly IEmailSender _email;
+    private readonly RingOAuthOptions _options;
+    private readonly ILogger<CaregiversController> _logger;
 
     public CaregiversController(
         CaregiverService caregivers, ICaregiverStore store,
-        IdentityService identity, CurrentSession current, IClock clock, IWebHostEnvironment env)
+        IdentityService identity, CurrentSession current, IClock clock, IWebHostEnvironment env,
+        IEmailSender email, IOptions<RingOAuthOptions> options, ILogger<CaregiversController> logger)
     {
         _caregivers = caregivers;
         _store = store;
@@ -42,6 +48,9 @@ public sealed class CaregiversController : ControllerBase
         _current = current;
         _clock = clock;
         _env = env;
+        _email = email;
+        _options = options.Value;
+        _logger = logger;
     }
 
     public sealed record PermissionsBody(
@@ -100,6 +109,28 @@ public sealed class CaregiversController : ControllerBase
         var permissions = body?.Permissions?.ToPermissions() ?? CaregiverPermissions.Default;
         var result = await _caregivers.CreateInviteAsync(
             _current.HouseholdId, _current.UserId, ownerEmail, body?.Email, permissions, ct);
+        var emailSent = false;
+        string? emailWarning = null;
+        if (result.Outcome == CreateCaregiverInviteOutcome.Created)
+        {
+            var invitePath = $"/caregiver?code={Uri.EscapeDataString(result.RawCode!)}";
+            var baseUrl = !string.IsNullOrWhiteSpace(_options.AppBaseUrl)
+                ? _options.AppBaseUrl!.TrimEnd('/')
+                : $"{Request.Scheme}://{Request.Host}";
+            try
+            {
+                await _email.SendCaregiverInviteAsync(
+                    result.Invite!.Email, baseUrl + invitePath, ownerEmail,
+                    result.Invite.ExpiresAt, ct);
+                emailSent = true;
+            }
+            catch (Exception ex) when (ex is EmailSendException)
+            {
+                // Invite remains valid; owner can send shown-once link manually.
+                _logger.LogWarning("Caregiver invite email failed; invite kept for manual link sharing.");
+                emailWarning = "Invite created, but the email could not be sent. Send the invite link below yourself.";
+            }
+        }
         return result.Outcome switch
         {
             CreateCaregiverInviteOutcome.Created => Ok(new
@@ -108,6 +139,8 @@ public sealed class CaregiversController : ControllerBase
                 email = result.Invite.Email,
                 expiresAt = result.Invite.ExpiresAt,
                 permissions = PermissionsJson(result.Invite.Permissions),
+                emailSent,
+                emailWarning,
                 // Shown exactly once, to the owner. Only the hash is stored.
                 invitePath = $"/caregiver?code={Uri.EscapeDataString(result.RawCode!)}",
                 inviteCode = result.RawCode,

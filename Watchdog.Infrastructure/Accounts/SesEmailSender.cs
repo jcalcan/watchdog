@@ -119,6 +119,23 @@ public sealed class SesEmailSender : IEmailSender
             "account-deletion",
             cancellationToken);
 
+    public Task SendCaregiverInviteAsync(
+        string toEmail, string inviteUrl, string inviterEmail, DateTimeOffset expiresAt,
+        CancellationToken cancellationToken = default) =>
+        SendTextAsync(
+            toEmail,
+            "You are invited to view a Watchdog home",
+            inviterEmail + " invited you to view their Watchdog home as a family member or caregiver.\n\n" +
+            "Open this invite link and sign in with this email address:\n\n" + inviteUrl +
+            "\n\nAccess is view only, limited to what the owner chose to share. You do not need a Ring account. " +
+            "The owner can change or revoke access at any time.\n\n" +
+            "This invite works once, only for this email address, and expires " +
+            expiresAt.UtcDateTime.ToString("MMMM d, yyyy") + ".\n\n" +
+            "If you were not expecting this invite, ignore this email and nothing will be shared.\n\n" +
+            "Watchdog is an independent project and is not endorsed by Ring.",
+            "caregiver-invite",
+            cancellationToken);
+
     private async Task SendTextAsync(
         string toEmail, string subject, string bodyText, string kind,
         CancellationToken cancellationToken)

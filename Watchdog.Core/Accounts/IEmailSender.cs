@@ -35,6 +35,15 @@ public interface IEmailSender
     /// </summary>
     Task SendAccountDeletionCodeAsync(
         string toEmail, string code, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sends a caregiver invite email with the one-time invite link, inviter,
+    /// expiry, and view-only explanation. Throws <see cref="EmailSendException"/>
+    /// on provider failure; caller keeps invite and shows link as backup.
+    /// </summary>
+    Task SendCaregiverInviteAsync(
+        string toEmail, string inviteUrl, string inviterEmail, DateTimeOffset expiresAt,
+        CancellationToken cancellationToken = default);
 }
 
 /// <summary>

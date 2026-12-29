@@ -33,6 +33,16 @@ public sealed class LogEmailSender : IEmailSender
         return Task.CompletedTask;
     }
 
+    public Task SendCaregiverInviteAsync(
+        string toEmail, string inviteUrl, string inviterEmail, DateTimeOffset expiresAt,
+        CancellationToken cancellationToken = default)
+    {
+        _logger.LogInformation(
+            "[DEV caregiver invite] to={Email} from={Inviter} url={Url} expires={ExpiresAt}",
+            toEmail, inviterEmail, inviteUrl, expiresAt);
+        return Task.CompletedTask;
+    }
+
     public Task SendAccountDeletionCodeAsync(
         string toEmail, string code, CancellationToken cancellationToken = default)
     {

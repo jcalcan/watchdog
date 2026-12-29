@@ -14,6 +14,7 @@ public sealed class CapturingEmailSender : IEmailSender
     private readonly List<(string Email, string Url, string Code)> _sent = new();
     private readonly List<(string Email, string Subject, string Body)> _incidents = new();
     private readonly List<(string Email, string Code)> _deletionCodes = new();
+    private readonly List<(string Email, string Url, string Inviter, DateTimeOffset ExpiresAt)> _caregiverInvites = new();
 
     public IReadOnlyList<(string Email, string Url, string Code)> Sent
     {
@@ -31,6 +32,11 @@ public sealed class CapturingEmailSender : IEmailSender
     /// (to exercise transient-failure retry). Decremented per throw.
     /// </summary>
     public int FailIncidentSends { get; set; }
+    public bool FailCaregiverInviteSends { get; set; }
+    public IReadOnlyList<(string Email, string Url, string Inviter, DateTimeOffset ExpiresAt)> CaregiverInvites
+    {
+        get { lock (_gate) { return _caregiverInvites.ToList(); } }
+    }
 
     public Task SendMagicLinkAsync(
         string toEmail, string magicLinkUrl, string signInCode,
@@ -51,6 +57,19 @@ public sealed class CapturingEmailSender : IEmailSender
                 throw new EmailSendException("Simulated transient email failure.");
             }
             _incidents.Add((toEmail, subject, bodyText));
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task SendCaregiverInviteAsync(
+        string toEmail, string inviteUrl, string inviterEmail, DateTimeOffset expiresAt,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (FailCaregiverInviteSends)
+                throw new EmailSendException("Simulated caregiver invite email failure.");
+            _caregiverInvites.Add((toEmail, inviteUrl, inviterEmail, expiresAt));
         }
         return Task.CompletedTask;
     }

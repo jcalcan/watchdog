@@ -49,7 +49,7 @@ public class CaregiverSharingTests
         return request;
     }
 
-    private sealed record CreatedInvite(Guid Id, string Email, string InvitePath, string InviteCode);
+    private sealed record CreatedInvite(Guid Id, string Email, string InvitePath, string InviteCode, bool EmailSent, string? EmailWarning);
     private sealed record Me(Guid UserId, Guid HouseholdId, string Role, Permissions Permissions);
     private sealed record Permissions(bool CanViewAlerts, bool CanViewHealth, bool CanViewVault, bool CanReceiveAlerts);
 
@@ -72,6 +72,12 @@ public class CaregiverSharingTests
 
         var invite = await InviteAsync(owner, Caregiver);
         Assert.StartsWith("/caregiver?code=care_", invite.InvitePath);
+        Assert.True(invite.EmailSent);
+        Assert.Null(invite.EmailWarning);
+        var sentInvite = Assert.Single(factory.Email.CaregiverInvites);
+        Assert.Equal(Caregiver, sentInvite.Email);
+        Assert.Equal(Owner, sentInvite.Inviter);
+        Assert.Contains(invite.InvitePath, sentInvite.Url);
 
         // Stored hashed only.
         var row = await factory.WithDbAsync(db => db.CaregiverInvites.SingleAsync());
@@ -140,6 +146,26 @@ public class CaregiverSharingTests
         Assert.Contains("invite_accepted", actions);
         Assert.Contains("permissions_changed", actions);
         Assert.Contains("access_revoked", actions);
+    }
+
+    [Fact]
+    public async Task Invite_email_failure_keeps_invite_and_reports_warning()
+    {
+        using var factory = new IdentityTestFactory(betaInviteOnly: true, betaAdminEmails: Owner);
+        var owner = await SignInAsync(factory, Owner);
+        factory.Email.FailCaregiverInviteSends = true;
+
+        var invite = await InviteAsync(owner, Caregiver);
+        Assert.False(invite.EmailSent);
+        Assert.NotNull(invite.EmailWarning);
+        Assert.Empty(factory.Email.CaregiverInvites);
+        Assert.Single(await factory.WithDbAsync(db => db.CaregiverInvites.ToListAsync()));
+
+        // Manual backup link still works.
+        factory.Email.FailCaregiverInviteSends = false;
+        var caregiver = await SignInAsync(factory, Caregiver, invite.InviteCode);
+        var me = await caregiver.Client.GetFromJsonAsync<Me>("/auth/me");
+        Assert.Equal("caregiver", me!.Role);
     }
 
     [Fact]

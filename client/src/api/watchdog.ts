@@ -1085,9 +1085,14 @@ export function fetchCaregiverSharing(signal?: AbortSignal): Promise<CaregiverSh
 export async function createCaregiverInvite(
   email: string,
   permissions: CaregiverPermissions,
-): Promise<{ invitePath: string; expiresAt: string }> {
+): Promise<{ invitePath: string; expiresAt: string; emailSent: boolean; emailWarning: string | null }> {
   const response = await caregiverMutation("/api/caregivers/invites", "POST", { email, permissions });
-  return (await response.json()) as { invitePath: string; expiresAt: string };
+  return (await response.json()) as {
+    invitePath: string;
+    expiresAt: string;
+    emailSent: boolean;
+    emailWarning: string | null;
+  };
 }
 
 export async function revokeCaregiverInvite(id: string): Promise<void> {

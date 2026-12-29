@@ -42,6 +42,7 @@ export function CaregiverPanel({ role, onSessionExpired }: Props) {
     canReceiveAlerts: false,
   })
   const [createdLink, setCreatedLink] = useState<string | null>(null)
+  const [createdNotice, setCreatedNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
@@ -72,9 +73,15 @@ export function CaregiverPanel({ role, onSessionExpired }: Props) {
   async function handleInvite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setCreatedLink(null)
+    setCreatedNotice(null)
     await run(async () => {
       const created = await createCaregiverInvite(email.trim(), permissions)
       setCreatedLink(`${window.location.origin}${created.invitePath}`)
+      setCreatedNotice(
+        created.emailSent
+          ? `Invite email sent to ${email.trim()}. Backup link shown once:`
+          : (created.emailWarning ?? 'Invite created. Send this link yourself:'),
+      )
       setEmail('')
     })
   }
@@ -128,7 +135,7 @@ export function CaregiverPanel({ role, onSessionExpired }: Props) {
           {error ? <p className="wd-state" role="alert">{error}</p> : null}
           {createdLink ? (
             <p className="wd-state" role="status">
-              Send this invite link to your caregiver. It is shown once:{' '}
+              {createdNotice ?? 'Invite link shown once:'}{' '}
               <a href={createdLink}>{createdLink}</a>
             </p>
           ) : null}
