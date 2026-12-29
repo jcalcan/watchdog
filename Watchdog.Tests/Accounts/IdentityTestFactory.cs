@@ -23,7 +23,11 @@ public sealed class IdentityTestFactory : WebApplicationFactory<Program>
     private const string TestTokenKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
 
     private readonly SqliteConnection _connection;
-    public FakeClock Clock { get; } = new(DateTimeOffset.Parse("2026-12-15T00:00:00Z"));
+    // Start at real now, not a fixed past date: session/CSRF cookies carry
+    // Expires = clock + 14 days, and HttpClient's cookie container drops
+    // cookies already expired in real time, which made every authenticated
+    // request 401 once real time passed the fixed date + session lifetime.
+    public FakeClock Clock { get; } = new(DateTimeOffset.UtcNow);
     public CapturingEmailSender Email { get; } = new();
 
     private readonly bool _betaInviteOnly;
