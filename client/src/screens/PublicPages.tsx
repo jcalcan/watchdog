@@ -43,6 +43,10 @@ const FEATURES = [
     title: 'Incident Vault',
     body: 'Each incident becomes a report with a timeline, snapshot, and clip when a camera captured one. Download the report package when you need to share what happened.',
   },
+  {
+    title: 'Family and caregiver sharing',
+    body: 'Invite a family member or caregiver by email. They sign in to Watchdog with their own email, no Ring account needed, and get view only access to exactly what you choose, alerts, device health, or Incident Vault. Revoke access at any time, with immediate effect. No facial recognition.',
+  },
 ]
 
 export function LandingPage() {

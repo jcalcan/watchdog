@@ -10,7 +10,7 @@ describe('public pages', () => {
       'href',
       'https://watchdog-for-ring.kit.com/founding-list',
     )
-    for (const name of ['Verified Alerts', 'Health Guardian', 'Incident Vault', 'Snooze controls']) {
+    for (const name of ['Verified Alerts', 'Health Guardian', 'Incident Vault', 'Snooze controls', 'Family and caregiver sharing']) {
       expect(screen.getByRole('heading', { name })).toBeInTheDocument()
     }
     expect(screen.getByText(/\$39\.99 per year/)).toBeInTheDocument()
@@ -21,6 +21,10 @@ describe('public pages', () => {
     expect(screen.getByText(/moment a camera or doorbell goes offline/i)).toBeInTheDocument()
     expect(screen.getByText(/cannot warn before a camera battery dies/i)).toBeInTheDocument()
     expect(screen.queryByText(/before it quietly stops/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/no Ring account needed/i)).toBeInTheDocument()
+    expect(screen.getByText(/view only access to exactly what you choose/i)).toBeInTheDocument()
+    expect(screen.getByText(/Revoke access at any time/i)).toBeInTheDocument()
+    expect(screen.getByText(/No facial recognition/i)).toBeInTheDocument()
   })
 
   it('privacy states token encryption, 90 day media retention, self-service export and deletion', () => {
