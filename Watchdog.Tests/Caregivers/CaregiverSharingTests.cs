@@ -99,7 +99,7 @@ public class CaregiverSharingTests
         Assert.False(me.Permissions.CanViewVault);
 
         // View allowed, Vault not shared, mutations blocked.
-        Assert.Equal(HttpStatusCode.OK, (await caregiver.Client.GetAsync("/api/alerts")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await caregiver.Client.GetAsync("/api/caregivers/households")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await caregiver.Client.GetAsync("/api/devices")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await caregiver.Client.GetAsync("/api/vault/incidents")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await caregiver.Client.SendAsync(
@@ -133,11 +133,13 @@ public class CaregiverSharingTests
         Assert.Equal(HttpStatusCode.OK, put.StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await caregiver.Client.GetAsync("/api/vault/incidents")).StatusCode);
 
-        // Owner revokes: caregiver session dies immediately.
+        // Owner revokes: caregiver session dies immediately. Assert on
+        // /api/caregivers/households, not /auth/me: this test already made 10 auth-policy
+        // requests in the fixed window, so /auth/me would 429 before 401.
         var revoke = await owner.Client.SendAsync(Send(HttpMethod.Post,
             $"/api/caregivers/{memberId}/revoke", owner.Csrf));
         Assert.Equal(HttpStatusCode.OK, revoke.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await caregiver.Client.GetAsync("/auth/me")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await caregiver.Client.GetAsync("/api/caregivers/households")).StatusCode);
 
         // Audit trail covers invite, accept, permissions, revoke.
         var actions = await factory.WithDbAsync(db => db.CaregiverAudits
