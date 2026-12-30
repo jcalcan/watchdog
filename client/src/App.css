@@ -87,10 +87,20 @@
 }
 .wd-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--wd-space-3);
+  gap: var(--wd-space-2) var(--wd-space-3);
   margin-bottom: var(--wd-space-4);
+}
+.wd-card-head h2 {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+/* A long status badge wraps below the heading instead of squeezing it. */
+.wd-card-head .wd-pill {
+  max-width: 100%;
+  white-space: normal;
 }
 
 /* --- Summary stats --------------------------------------------------------- */
@@ -204,13 +214,47 @@
 .wd-incident-title {
   font-weight: 650;
   color: var(--wd-ink-900);
+  line-height: 1.35;
+  overflow-wrap: break-word;
 }
 .wd-incident-meta {
   font-size: var(--wd-fs-sm);
   color: var(--wd-text-muted);
+  line-height: 1.45;
+  overflow-wrap: break-word;
 }
 .wd-incident-toggle {
   flex: none;
+  min-height: 44px;
+}
+/* Specificity beats the later global .wd-btn padding, so badge + Details
+   share one row on a typical phone instead of stacking. */
+.wd-incident-head .wd-incident-toggle {
+  padding: 0 var(--wd-space-4);
+}
+/* Vault rows: heading full width, badge + Details in a wrapping row below.
+   Sharing one flex row let the nowrap badge and Details button crush the
+   title/meta into a narrow left column on phones. */
+.wd-vault-incident-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--wd-space-2);
+}
+.wd-vault-incident-head .wd-incident-headings {
+  width: 100%;
+}
+.wd-incident-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wd-space-2) var(--wd-space-3);
+}
+.wd-incident-actions .wd-pill {
+  max-width: 100%;
+  white-space: normal;
+}
+.wd-incident-actions .wd-incident-toggle {
+  margin-left: auto;
 }
 .wd-incident-items {
   list-style: none;
@@ -242,6 +286,8 @@
   grid-area: device;
   font-weight: 600;
   color: var(--wd-text);
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 .wd-incident-event {
   grid-area: event;
@@ -324,6 +370,7 @@
 }
 .wd-device-card-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--wd-space-2);
@@ -332,8 +379,20 @@
   font-weight: 650;
   color: var(--wd-ink-900);
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--wd-space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.wd-device-card-name .wd-pill {
+  max-width: 100%;
+  white-space: normal;
+}
+.wd-device-card-top > .wd-pill {
+  flex: none;
+  margin-left: auto;
 }
 .wd-device-card-stats {
   margin: 0;
@@ -553,6 +612,8 @@
 
 .wd-attention-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--wd-space-2); }
 .wd-attention-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wd-space-2); }
+.wd-attention-row strong { min-width: 0; overflow-wrap: break-word; }
+.wd-attention-row .wd-pill { max-width: 100%; white-space: normal; }
 .wd-push-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wd-space-3); }
 
 /* --- Snooze controls ------------------------------------------------------- */
@@ -584,6 +645,11 @@
   .wd-vault-entry { grid-template-columns: 1fr; }
   .wd-vault-entry-detail { grid-column: 1; }
   .wd-snooze-scope { min-width: 100%; }
+  /* Alerts feed cards: the Show/Collapse toggle drops below the heading
+     instead of narrowing it (Vault rows already stack at every width). */
+  .wd-incident-head { flex-wrap: wrap; }
+  .wd-incident-open { flex: 1 1 100%; }
+  .wd-incident-head > .wd-incident-toggle { margin-left: auto; }
 }
 
 /* --- Onboarding checklist -------------------------------------------------- */
@@ -747,7 +813,7 @@
 .wd-tile-detail { color: var(--wd-text-muted); font-size: var(--wd-fs-sm); }
 
 /* Latest incident */
-.wd-latest-head { display: flex; align-items: center; justify-content: space-between; }
+.wd-latest-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--wd-space-2); }
 .wd-latest-seeall {
   background: none; border: none; min-height: 44px; padding: 0 var(--wd-space-2);
   color: var(--wd-accent); font-weight: 650; font-size: var(--wd-fs-md);

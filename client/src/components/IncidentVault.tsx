@@ -5,8 +5,11 @@ import {
   fetchIncidentMedia,
   incidentMediaUrl,
   fetchIncidents,
+  humanizeTimelineDetail,
   incidentSummaryText,
   isRemoved,
+  mediaUnavailableLabel,
+  suppressedReasonLabel,
   isSessionExpired,
   type Device,
   type IncidentDetail,
@@ -32,11 +35,19 @@ interface IncidentVaultProps {
 function deliveryPill(row: IncidentSummary) {
   if (!row.notificationStatus) return null
   if (row.notificationStatus === 'suppressed') {
-    return <StatusPill tone="warn">Suppressed{row.suppressedReason ? ` · ${row.suppressedReason}` : ''}</StatusPill>
+    return (
+      <StatusPill tone="warn">
+        Suppressed{row.suppressedReason ? ` · ${suppressedReasonLabel(row.suppressedReason)}` : ''}
+      </StatusPill>
+    )
   }
   if (row.notificationStatus === 'sent') return <StatusPill tone="ok">Notified</StatusPill>
   if (row.notificationStatus === 'failed') return <StatusPill tone="danger">Delivery failed</StatusPill>
-  return <StatusPill tone="neutral">{row.notificationStatus}</StatusPill>
+  return (
+    <StatusPill tone="neutral">
+      {row.notificationStatus.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())}
+    </StatusPill>
+  )
 }
 
 /**
@@ -201,7 +212,7 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
                 <strong>{item.deviceName} · {item.kind}</strong>
                 <span>
                   {item.status}
-                  {item.unavailableReason ? ` · ${item.unavailableReason}` : ''}
+                  {item.unavailableReason ? ` · ${mediaUnavailableLabel(item.unavailableReason)}` : ''}
                   {item.sizeBytes != null
                     ? ` · ${(item.sizeBytes / 1024 / 1024).toFixed(1)} MB`
                     : ''}
@@ -227,7 +238,7 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
             </time>
             <span className="wd-vault-entry-title">{t.title}</span>
             {t.detail ? (
-              <span className="wd-vault-entry-detail">{t.detail}</span>
+              <span className="wd-vault-entry-detail">{humanizeTimelineDetail(t.detail)}</span>
             ) : null}
           </li>
         ))}
@@ -355,7 +366,10 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
         <ul className="wd-incidents">
           {rows.map((row) => (
             <li key={row.groupId} className="wd-incident">
-              <div className="wd-incident-head">
+              {/* Title/meta own the full card width; the delivery badge and
+                  Details sit in their own row below so neither can squeeze
+                  the heading into a narrow column on a phone. */}
+              <div className="wd-incident-head wd-vault-incident-head">
                 <div className="wd-incident-headings">
                   <span className="wd-incident-title">
                     {row.eventCount} event{row.eventCount === 1 ? '' : 's'} ·{' '}
@@ -366,20 +380,22 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
                     {row.eventTypes.map(eventLabel).join(', ')}
                   </span>
                 </div>
-                {deliveryPill(row)}
-                <button
-                  type="button"
-                  className="wd-btn wd-btn-ghost wd-incident-toggle"
-                  aria-expanded={detail?.groupId === row.groupId}
-                  disabled={detailLoading === row.groupId}
-                  onClick={() => openDetail(row.groupId)}
-                >
-                  {detailLoading === row.groupId
-                    ? 'Loading…'
-                    : detail?.groupId === row.groupId
-                      ? 'Close'
-                      : 'Details'}
-                </button>
+                <div className="wd-incident-actions">
+                  {deliveryPill(row)}
+                  <button
+                    type="button"
+                    className="wd-btn wd-btn-secondary wd-incident-toggle"
+                    aria-expanded={detail?.groupId === row.groupId}
+                    disabled={detailLoading === row.groupId}
+                    onClick={() => openDetail(row.groupId)}
+                  >
+                    {detailLoading === row.groupId
+                      ? 'Loading…'
+                      : detail?.groupId === row.groupId
+                        ? 'Close'
+                        : 'Details'}
+                  </button>
+                </div>
               </div>
 
               {detail?.groupId === row.groupId && !focusedDetail ? detailPanel : null}

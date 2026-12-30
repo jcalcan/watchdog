@@ -729,6 +729,61 @@ export interface IncidentDetail {
   media: IncidentMedia[];
 }
 
+/**
+ * Plain-language label for a suppression reason code. The API keeps stable
+ * machine codes (snoozed_all, quiet_hours, ...); only the display layer
+ * humanizes them, so exports and stored rows keep the code. Unknown codes
+ * degrade to spaced words instead of leaking snake_case to the screen.
+ */
+export function suppressedReasonLabel(reason: string): string {
+  switch (reason) {
+    case "snoozed_all":
+      return "Alerts silenced";
+    case "device_snoozed":
+      return "Device silenced";
+    case "quiet_hours":
+      return "Quiet hours";
+    case "device_muted":
+      return "Device muted";
+    case "email_disabled":
+      return "Email alerts off";
+    case "no_notifiable_event":
+      return "Event type not set to notify";
+    case "no_recipient":
+      return "No recipient";
+    default: {
+      const spaced = reason.replace(/_/g, " ").trim();
+      return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : reason;
+    }
+  }
+}
+
+/**
+ * Humanizes reason codes embedded in a timeline detail string, e.g. the
+ * backend's "Suppressed (snoozed_all)" reads "Suppressed (alerts silenced)".
+ */
+export function humanizeTimelineDetail(detail: string): string {
+  return detail.replace(
+    /\b(snoozed_all|device_snoozed|quiet_hours|device_muted|email_disabled|no_notifiable_event|no_recipient)\b/g,
+    (code) => {
+      const label = suppressedReasonLabel(code);
+      return label[0].toLowerCase() + label.slice(1);
+    },
+  );
+}
+
+/** Plain-language label for a media unavailable reason code. */
+export function mediaUnavailableLabel(reason: string): string {
+  switch (reason) {
+    case "recording_not_ready":
+      return "Recording not ready";
+    default: {
+      const spaced = reason.replace(/_/g, " ").trim();
+      return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : reason;
+    }
+  }
+}
+
 export interface IncidentFilter {
   deviceId?: string;
   eventType?: string;
@@ -820,7 +875,7 @@ export function incidentSummaryText(detail: IncidentDetail): string {
   ];
   for (const t of detail.timeline) {
     lines.push(
-      `${new Date(t.at).toLocaleString()} — ${t.title}${t.detail ? ` (${t.detail})` : ""}`,
+      `${new Date(t.at).toLocaleString()} — ${t.title}${t.detail ? ` (${humanizeTimelineDetail(t.detail)})` : ""}`,
     );
   }
   lines.push(detail.mediaNote);
@@ -828,7 +883,7 @@ export function incidentSummaryText(detail: IncidentDetail): string {
     lines.push(
       `Media: ${item.deviceName} ${item.kind} ${item.status}` +
         (item.fileName ? ` ${item.fileName}` : "") +
-        (item.unavailableReason ? ` (${item.unavailableReason})` : ""),
+        (item.unavailableReason ? ` (${mediaUnavailableLabel(item.unavailableReason)})` : ""),
     );
   }
   lines.push("Watchdog is an independent project and is not endorsed by Ring.");

@@ -2,7 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import SnoozeBar, { remainingLabel } from '../components/SnoozeBar'
 import IncidentVault from '../components/IncidentVault'
-import { incidentSummaryText, type Device, type IncidentDetail } from '../api/watchdog'
+import {
+  humanizeTimelineDetail,
+  incidentSummaryText,
+  mediaUnavailableLabel,
+  suppressedReasonLabel,
+  type Device,
+  type IncidentDetail,
+} from '../api/watchdog'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -149,7 +156,14 @@ describe('IncidentVault', () => {
 
     render(<IncidentVault devices={[device]} onSessionExpired={() => {}} />)
     expect(await screen.findByText(/2 events/)).toBeInTheDocument()
-    expect(screen.getByText(/Suppressed · snoozed_all/)).toBeInTheDocument()
+    // Reason codes are humanized, and the badge sits with Details in the
+    // actions row below the full-width heading, never beside it.
+    const badge = screen.getByText(/Suppressed · Alerts silenced/)
+    expect(screen.queryByText(/snoozed_all/)).not.toBeInTheDocument()
+    const actions = badge.closest('.wd-incident-actions')
+    expect(actions).not.toBeNull()
+    expect(actions).toContainElement(screen.getByRole('button', { name: 'Details' }))
+    expect(badge.closest('.wd-incident-headings')).toBeNull()
 
     fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'backdoor' } })
     await waitFor(() =>
@@ -158,11 +172,13 @@ describe('IncidentVault', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Details' }))
     expect(await screen.findByText('Contact opened')).toBeInTheDocument()
-    expect(screen.getByText(/Suppressed \(snoozed_all\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Suppressed \(alerts silenced\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/snoozed_all/)).not.toBeInTheDocument()
     expect(screen.getByText(/included in the report package/i)).toBeInTheDocument()
     expect(screen.getByAltText('Indoor cam snapshot')).toBeInTheDocument()
     expect(screen.getByLabelText('Indoor cam clip')).toBeInTheDocument()
-    expect(screen.getByText(/recording_not_ready/)).toBeInTheDocument()
+    expect(screen.getByText(/Recording not ready/)).toBeInTheDocument()
+    expect(screen.queryByText(/recording_not_ready/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Copy summary' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Download JSON' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Download CSV' })).toBeInTheDocument()
@@ -205,5 +221,23 @@ describe('IncidentVault', () => {
     expect(text).toContain('snapshot ready')
     expect(text).toContain('clip.mp4')
     expect(text).not.toContain('ring-')
+    expect(text).toContain('Suppressed (alerts silenced)')
+    expect(text).not.toContain('snoozed_all')
+    expect(text).not.toContain('recording_not_ready')
+  })
+
+  it('humanizes every suppression reason code, unknown ones included', () => {
+    expect(suppressedReasonLabel('snoozed_all')).toBe('Alerts silenced')
+    expect(suppressedReasonLabel('device_snoozed')).toBe('Device silenced')
+    expect(suppressedReasonLabel('quiet_hours')).toBe('Quiet hours')
+    expect(suppressedReasonLabel('device_muted')).toBe('Device muted')
+    expect(suppressedReasonLabel('email_disabled')).toBe('Email alerts off')
+    expect(suppressedReasonLabel('no_notifiable_event')).toBe('Event type not set to notify')
+    expect(suppressedReasonLabel('no_recipient')).toBe('No recipient')
+    expect(suppressedReasonLabel('some_future_code')).toBe('Some future code')
+    expect(humanizeTimelineDetail('Suppressed (quiet_hours)')).toBe('Suppressed (quiet hours)')
+    expect(humanizeTimelineDetail('Sent 2026-12-21 18:00 UTC')).toBe('Sent 2026-12-21 18:00 UTC')
+    expect(mediaUnavailableLabel('recording_not_ready')).toBe('Recording not ready')
+    expect(mediaUnavailableLabel('no_plan_coverage')).toBe('No plan coverage')
   })
 })
