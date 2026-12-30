@@ -201,6 +201,14 @@ describe('IncidentVault', () => {
     expect(group).toHaveClass('wd-vault-date-range')
     expect(from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(group.querySelector('.wd-date-range-arrow')).toHaveAttribute('aria-hidden', 'true')
+    // Not a fieldset: legend layout shifted the date inputs below the
+    // other filters and fieldset min-content sizing overflowed phones.
+    // From/To are prefix labels inside the input shells, so the group
+    // shares the single label row of Search/Device/Event.
+    expect(group.tagName).not.toBe('FIELDSET')
+    expect(from.closest('.wd-date-field')).toHaveTextContent('From')
+    expect(to.closest('.wd-date-field')).toHaveTextContent('To')
+    expect(screen.getByLabelText('Search').closest('.wd-vault-filters')).not.toBeNull()
 
     fireEvent.change(from, { target: { value: '2026-12-01' } })
     fireEvent.change(to, { target: { value: '2026-12-29' } })

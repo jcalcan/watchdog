@@ -343,23 +343,29 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
         </label>
         {/* One grouped control: From and To always sit side by side in
             equal halves with the arrow between them, so To can never be
-            orphaned on its own row by the filter grid wrapping. */}
-        <fieldset className="wd-vault-date-range">
-          <legend>Date range</legend>
+            orphaned on its own row by the filter grid wrapping. A div
+            group, not fieldset/legend: legend layout shifted the date
+            inputs below the Search/Device/Event row, and fieldset's
+            min-content sizing overflowed phone viewports. From/To are
+            prefix labels inside the input shells, so the group has the
+            same single label row as every other filter and all inputs
+            share one baseline row on desktop. */}
+        <div className="wd-field wd-vault-date-range" role="group" aria-label="Date range">
+          <span aria-hidden="true">Date range</span>
           <div className="wd-date-range-row">
-            <label className="wd-field wd-date-field">
+            <label className="wd-date-field">
               <span>From</span>
               <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
             </label>
             <span className="wd-date-range-arrow" aria-hidden="true">
               →
             </span>
-            <label className="wd-field wd-date-field">
+            <label className="wd-date-field">
               <span>To</span>
               <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
             </label>
           </div>
-        </fieldset>
+        </div>
       </div>
 
       {loading ? (

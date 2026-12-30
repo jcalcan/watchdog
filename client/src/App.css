@@ -624,33 +624,56 @@
 .wd-snooze-devices { list-style: none; margin: var(--wd-space-2) 0 0; padding: var(--wd-space-2) 0 0; border-top: 1px solid var(--wd-border); }
 
 /* --- Incident Vault -------------------------------------------------------- */
-/* Filter bar flow is explicit at every width, never auto-fit: five loose
-   fields in an auto-fit grid left "To" orphaned alone on a third row on
-   phones (Search|Device, Event|From, To), where it was hard to find.
-   Desktop: one row, Search widest, the date range about two fields wide.
-   Phone/tablet: Search full width, Device|Event paired, date range full
-   width below them. No orphan rows, no empty tracks. */
-.wd-vault-filters { display: grid; grid-template-columns: minmax(180px, 1.4fr) repeat(2, minmax(140px, 1fr)) minmax(300px, 2fr); gap: var(--wd-space-3); margin-bottom: var(--wd-space-4); align-items: start; }
-.wd-vault-filters > * { min-width: 0; }
-.wd-vault-filters input, .wd-vault-filters select { font: inherit; min-height: 44px; padding: 0 var(--wd-space-3); border: 1px solid var(--wd-border); border-radius: var(--wd-radius); background: var(--wd-surface); color: var(--wd-text); width: 100%; min-width: 0; }
-/* Date range: one grouped control. The legend matches the other filter
-   labels; From/To are clear sub-labels above equal-width inputs with the
-   arrow between them, aligned to the input row. */
-.wd-vault-date-range { border: 0; margin: 0; padding: 0; min-width: 0; }
-.wd-vault-date-range legend { padding: 0; margin-bottom: var(--wd-space-1); font-size: var(--wd-fs-sm); font-weight: 600; color: var(--wd-text); }
-.wd-date-range-row { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--wd-space-2); align-items: end; }
-.wd-date-field { min-width: 0; }
-.wd-date-field > span { font-size: var(--wd-fs-xs); font-weight: 600; color: var(--wd-text-muted); }
-.wd-date-range-arrow { display: grid; place-items: center; min-height: 44px; color: var(--wd-text-muted); font-weight: 600; }
-@media (max-width: 900px) {
-  .wd-vault-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+/* Filter bar: one contained panel, explicit flow at every width, never
+   auto-fit (five loose fields in an auto-fit grid left "To" orphaned alone
+   on a third row on phones). Every filter has exactly one label row, so
+   labels align across the panel and all inputs share one row on desktop;
+   From/To are prefix labels inside the date input shells instead of a
+   second sub-label row, which used to push the date inputs below the
+   Search/Device/Event row. Column minimums fit the real desktop width
+   (about 784px inside the panel at a 1280px viewport, after the side
+   rail, content, card, and panel padding); the old minimums summed past
+   it and squeezed the date range off the right edge.
+   Desktop: one row. Tablet: Search/Device/Event, date range full below.
+   Phone: Search full width, Device|Event paired, date range full width. */
+.wd-vault-filters { display: grid; grid-template-columns: minmax(160px, 1.5fr) repeat(2, minmax(100px, 0.85fr)) minmax(260px, 2.5fr); gap: 10px; margin-bottom: var(--wd-space-4); padding: var(--wd-space-4); background: var(--wd-surface-2); border: 1px solid var(--wd-border); border-radius: var(--wd-radius); box-sizing: border-box; max-width: 100%; }
+.wd-vault-filters > * { min-width: 0; max-width: 100%; }
+.wd-vault-filters .wd-field { gap: var(--wd-space-1); }
+.wd-vault-filters .wd-field > span { line-height: 1.3; }
+.wd-vault-filters input, .wd-vault-filters select { font: inherit; height: 44px; min-height: 44px; padding: 0 var(--wd-space-3); border: 1px solid var(--wd-border-strong); border-radius: var(--wd-radius-sm); background: var(--wd-surface); color: var(--wd-text); width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; }
+/* iOS Safari gives search and date inputs native pill styling, an
+   intrinsic min-width, and a centered value, which overflowed the panel
+   and overlapped the arrow. Appearance off plus border-box sizing makes
+   them match the selects; the date value sits left like typed text. */
+.wd-vault-filters input[type="search"] { -webkit-appearance: none; appearance: none; padding: 0 10px; }
+.wd-vault-filters input[type="search"]::placeholder { font-size: 0.9375rem; }
+.wd-vault-filters select { padding: 0 8px; font-size: 0.9375rem; }
+.wd-date-range-row { display: grid; grid-template-columns: minmax(0, 1fr) 16px minmax(0, 1fr); gap: 6px; align-items: center; min-width: 0; max-width: 100%; }
+.wd-date-field { display: flex; align-items: center; gap: 5px; height: 44px; min-width: 0; max-width: 100%; box-sizing: border-box; padding: 0 8px; border: 1px solid var(--wd-border-strong); border-radius: var(--wd-radius-sm); background: var(--wd-surface); overflow: hidden; }
+.wd-date-field:focus-within { outline: 2px solid var(--wd-brand); outline-offset: 2px; }
+.wd-date-field > span { flex: none; min-width: 28px; font-size: 0.625rem; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; color: var(--wd-text-muted); }
+.wd-vault-filters .wd-date-field input[type="date"] { flex: 1 1 auto; width: auto; min-width: 0; max-width: 100%; height: 42px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; font-size: 0.84375rem; letter-spacing: -0.01em; text-align: left; -webkit-appearance: none; appearance: none; box-sizing: border-box; }
+.wd-vault-filters .wd-date-field input[type="date"]:focus-visible { outline: none; }
+.wd-date-field input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; min-height: 1.4em; }
+.wd-date-field input[type="date"]::-webkit-datetime-edit { padding: 0; }
+.wd-date-field input[type="date"]::-webkit-calendar-picker-indicator { margin: 0; padding: 0; opacity: 0.55; }
+.wd-date-range-arrow { display: grid; place-items: center; width: 16px; height: 44px; color: var(--wd-text-muted); font-weight: 600; line-height: 1; }
+@media (max-width: 1024px) {
+  .wd-vault-filters { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .wd-vault-date-range { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .wd-vault-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: var(--wd-space-3); }
+  /* Tapping the field opens the native picker on phones; the desktop
+     calendar icon would eat the width the date itself needs. */
+  .wd-date-field input[type="date"]::-webkit-calendar-picker-indicator { display: none; }
   .wd-vault-filter-search, .wd-vault-date-range { grid-column: 1 / -1; }
 }
-/* Only very narrow screens stack From over To; at 390px each half is about
-   150px, wide enough for a full date plus the picker button. */
+/* Only very narrow screens stack From over To; at 390px each shell is
+   about 138px, wide enough for the prefix plus a full date. */
 @media (max-width: 340px) {
   .wd-date-range-row { grid-template-columns: minmax(0, 1fr); }
-  .wd-date-range-arrow { min-height: 0; transform: rotate(90deg); justify-self: center; }
+  .wd-date-range-arrow { width: auto; height: auto; transform: rotate(90deg); justify-self: center; }
 }
 .wd-vault-focused { border: 1px solid var(--wd-border-strong, var(--wd-border)); border-radius: var(--wd-radius); padding: var(--wd-space-4); margin-bottom: var(--wd-space-4); background: var(--wd-surface); }
 .wd-vault-focused h3 { margin: 0; color: var(--wd-ink-900); }
