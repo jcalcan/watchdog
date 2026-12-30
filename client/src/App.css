@@ -723,6 +723,62 @@
 .wd-topbar-signout { color: var(--wd-text-muted); min-height: 44px; }
 .wd-topbar-signout:hover:not(:disabled) { color: var(--wd-ink-900); }
 
+/* Phone header: brand + Ring pill + Sign out must fit one row inside the
+   side padding. At desktop sizes they sum past 390px (brand 147px, pill
+   124px, Sign out 108px with the global .wd-btn 24px side padding, plus
+   gaps and padding), so Sign out was squeezed until its label wrapped and
+   its border touched/clipped at the right edge, and at 320px it sat
+   entirely off-screen. Shrink each piece a little, keep a 16px safe
+   margin (more where the notch inset is larger), and let the pill wrap
+   onto two lines before anything can overflow: it is the only piece that
+   may shrink, while the brand and the nowrap Sign out never do. The
+   two-class selectors beat the later global .wd-btn padding/min-height,
+   which otherwise wins over .wd-btn-ghost at equal specificity. */
+@media (max-width: 560px) {
+  .wd-topbar-inner {
+    padding: 10px max(var(--wd-space-4), env(safe-area-inset-right)) 10px
+      max(var(--wd-space-4), env(safe-area-inset-left));
+    gap: var(--wd-space-2);
+  }
+  .wd-brand { gap: 6px; flex: none; }
+  .wd-brand-mark svg { width: 26px; height: 26px; }
+  .wd-brand-word { font-size: var(--wd-fs-lg); }
+  .wd-topbar-right { gap: 6px; min-width: 0; }
+  .wd-topbar-right .wd-pill {
+    padding: 3px 8px;
+    gap: 5px;
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.25;
+    text-align: center;
+    justify-content: center;
+  }
+  .wd-topbar .wd-topbar-signout {
+    flex: none;
+    white-space: nowrap;
+    min-height: 44px;
+    padding: 0 var(--wd-space-3);
+  }
+}
+/* Narrow phones (380px and below, down to 320px): tighten once more so
+   "Ring connected" still fits on one line at 360px; at 320px the pill
+   wraps to two lines instead of pushing Sign out off the edge, and the
+   longest label ("Ring needs attention") wraps inside the pill too.
+   390px phones keep the roomier sizes above with the full 16px margin. */
+@media (max-width: 380px) {
+  .wd-topbar-inner {
+    padding: 10px max(var(--wd-space-3), env(safe-area-inset-right)) 10px
+      max(var(--wd-space-3), env(safe-area-inset-left));
+    gap: 6px;
+  }
+  .wd-brand { gap: 5px; }
+  .wd-brand-mark svg { width: 24px; height: 24px; }
+  .wd-brand-word { font-size: 1.0625rem; }
+  .wd-topbar-right { gap: 5px; }
+  .wd-topbar-right .wd-pill { padding: 2px 7px; gap: 4px; font-size: 0.6875rem; }
+  .wd-topbar .wd-topbar-signout { padding: 0 9px; font-size: 0.8125rem; }
+}
+
 .wd-shell-body { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .wd-content { gap: var(--wd-space-4); }
 
