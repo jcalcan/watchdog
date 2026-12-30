@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import SnoozeBar, { remainingLabel } from '../components/SnoozeBar'
 import IncidentVault from '../components/IncidentVault'
 import {
@@ -184,6 +184,33 @@ describe('IncidentVault', () => {
     expect(screen.getByRole('button', { name: 'Download CSV' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Download report ZIP' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Fetch media' })).toBeInTheDocument()
+  })
+
+  it('groups From and To in one Date range control and filters by both', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([summary]))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    render(<IncidentVault devices={[device]} onSessionExpired={() => {}} />)
+    expect(await screen.findByText(/2 events/)).toBeInTheDocument()
+
+    // One accessible group, both dates inside it in From, arrow, To order,
+    // so To is part of the same control instead of a loose filter field.
+    const group = screen.getByRole('group', { name: 'Date range' })
+    const from = within(group).getByLabelText('From')
+    const to = within(group).getByLabelText('To')
+    expect(group).toHaveClass('wd-vault-date-range')
+    expect(from.compareDocumentPosition(to) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(group.querySelector('.wd-date-range-arrow')).toHaveAttribute('aria-hidden', 'true')
+
+    fireEvent.change(from, { target: { value: '2026-12-01' } })
+    fireEvent.change(to, { target: { value: '2026-12-29' } })
+    await waitFor(() => {
+      const url = String(fetchMock.mock.calls.at(-1)?.[0])
+      expect(url).toContain('from=')
+      expect(url).toContain('to=')
+      expect(decodeURIComponent(url)).toContain('2026-12-01')
+      expect(decodeURIComponent(url)).toContain('2026-12-29')
+    })
   })
 
   it('arriving with initialGroupId shows that incident at the top, media included', async () => {
