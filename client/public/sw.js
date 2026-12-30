@@ -3,6 +3,34 @@
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()))
 
+/* If the browser rotates or drops the push subscription, resubscribe with
+   the same application server key and re-save it, so the server stops
+   sending to the stale endpoint. Best effort: if the CSRF cookie is not
+   readable here, the app re-saves the subscription on its next state check. */
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    const key = event.oldSubscription && event.oldSubscription.options
+      ? event.oldSubscription.options.applicationServerKey
+      : null
+    const sub = event.newSubscription
+      || await self.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        ...(key ? { applicationServerKey: key } : {}),
+      })
+    let csrf = ''
+    try {
+      const cookie = self.cookieStore ? await self.cookieStore.get('wd_csrf') : null
+      csrf = cookie ? cookie.value : ''
+    } catch { /* app-side resync covers this */ }
+    await fetch('/api/push/subscriptions', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ endpoint: sub.endpoint, keys: sub.toJSON().keys }),
+    })
+  })().catch(() => { /* next app open re-saves via currentPushState */ }))
+})
+
 self.addEventListener('push', (event) => {
   let data = {}
   try { data = event.data ? event.data.json() : {} } catch { data = {} }

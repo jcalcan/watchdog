@@ -41,7 +41,18 @@ export async function currentPushState(): Promise<PushState> {
   if (Notification.permission === 'denied') return 'denied'
   const registration = await navigator.serviceWorker.ready
   const sub = await registration.pushManager.getSubscription()
-  return sub ? 'subscribed' : 'unsubscribed'
+  if (!sub) return 'unsubscribed'
+  // Self-heal drift: the browser can hold a subscription the server never
+  // saved (or rotated away from), which reads as "on for this device" while
+  // pushes go to a stale endpoint. Re-saving is an idempotent upsert, so do
+  // it on every state check. If the save fails, report unsubscribed so the
+  // Enable button offers a retry instead of a false "on".
+  try {
+    await savePushSubscription(sub.toJSON())
+  } catch {
+    return 'unsubscribed'
+  }
+  return 'subscribed'
 }
 
 export async function enablePush(): Promise<PushState> {
