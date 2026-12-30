@@ -150,6 +150,7 @@ describe('IncidentVault', () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(jsonResponse([summary]))
+      .mockResolvedValueOnce(jsonResponse([])) // older-incidents probe
       .mockResolvedValueOnce(jsonResponse([summary])) // search reload
       .mockResolvedValueOnce(jsonResponse(detail))
     globalThis.fetch = fetchMock as unknown as typeof fetch
@@ -167,7 +168,7 @@ describe('IncidentVault', () => {
 
     fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'backdoor' } })
     await waitFor(() =>
-      expect(String(fetchMock.mock.calls[1][0])).toContain('q=backdoor'),
+      expect(String(fetchMock.mock.calls[2][0])).toContain('q=backdoor'),
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Details' }))
@@ -187,7 +188,8 @@ describe('IncidentVault', () => {
   })
 
   it('groups From and To in one Date range control and filters by both', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse([summary]))
+    // Fresh Response per call: the older-incidents probe reads a second one.
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(jsonResponse([summary])))
     globalThis.fetch = fetchMock as unknown as typeof fetch
 
     render(<IncidentVault devices={[device]} onSessionExpired={() => {}} />)
@@ -228,6 +230,7 @@ describe('IncidentVault', () => {
       .fn()
       .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse(detail))
+      .mockResolvedValueOnce(jsonResponse([])) // older-incidents probe
     globalThis.fetch = fetchMock as unknown as typeof fetch
 
     render(
@@ -239,6 +242,113 @@ describe('IncidentVault', () => {
     expect(screen.getByLabelText('Indoor cam clip')).toBeInTheDocument()
     expect(screen.getAllByText('Contact opened').length).toBeGreaterThan(0)
     expect(String(fetchMock.mock.calls[1][0])).toContain('/api/vault/incidents/g1')
+  })
+
+  it('opens on the past 30 minutes and loads older incidents a page at a time', async () => {
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60000).toISOString()
+    const recent = { ...summary, groupId: 'recent', startedAt: minutesAgo(5), endedAt: minutesAgo(5) }
+    const older = { ...summary, groupId: 'older', startedAt: minutesAgo(120), endedAt: minutesAgo(120) }
+    const oldest = { ...summary, groupId: 'oldest', startedAt: minutesAgo(180), endedAt: minutesAgo(180) }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse([recent]))
+      .mockResolvedValueOnce(jsonResponse([older])) // probe: older exists
+      .mockResolvedValueOnce(jsonResponse([recent, older, oldest]))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    render(<IncidentVault devices={[device]} onSessionExpired={() => {}} />)
+    expect(
+      await screen.findByText('Showing 1 incident from the past 30 minutes'),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
+    // Default query is bounded to the past 30 minutes, one page + sentinel.
+    const firstUrl = new URL(String(fetchMock.mock.calls[0][0]), 'http://localhost')
+    const fromMs = Date.parse(firstUrl.searchParams.get('from')!)
+    expect(Date.now() - fromMs).toBeGreaterThan(29 * 60000)
+    expect(Date.now() - fromMs).toBeLessThan(31 * 60000)
+    expect(firstUrl.searchParams.get('limit')).toBe('11')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older incidents' }))
+    expect(
+      await screen.findByText(/Showing 3 incidents · past 30 minutes plus older, back to/),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(3)
+    expect(screen.getByText('No older incidents.')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Load older incidents' }),
+    ).not.toBeInTheDocument()
+    // Crossing out of the window drops the from bound and grows the page.
+    const loadUrl = new URL(String(fetchMock.mock.calls[2][0]), 'http://localhost')
+    expect(loadUrl.searchParams.get('from')).toBeNull()
+    expect(loadUrl.searchParams.get('limit')).toBe('12')
+  })
+
+  it('empty past 30 minutes still offers older incidents', async () => {
+    const older = {
+      ...summary,
+      groupId: 'older',
+      startedAt: new Date(Date.now() - 2 * 3600000).toISOString(),
+      endedAt: new Date(Date.now() - 2 * 3600000).toISOString(),
+    }
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse([older])) // probe: older exists
+      .mockResolvedValueOnce(jsonResponse([older]))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    render(<IncidentVault devices={[device]} onSessionExpired={() => {}} />)
+    expect(
+      await screen.findByText('No incidents in the past 30 minutes'),
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Load older incidents' }))
+    expect(
+      await screen.findByText(/Showing 1 incident · past 30 minutes plus older, back to/),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Details' })).toHaveLength(1)
+  })
+
+  it('search overrides the default window and pages matching incidents', async () => {
+    const recent = {
+      ...summary,
+      groupId: 'recent',
+      startedAt: new Date(Date.now() - 5 * 60000).toISOString(),
+      endedAt: new Date(Date.now() - 5 * 60000).toISOString(),
+    }
+    const matches = Array.from({ length: 11 }, (_, i) => ({
+      ...summary,
+      groupId: `m${i}`,
+      startedAt: new Date(Date.now() - (i + 1) * 3600000).toISOString(),
+      endedAt: new Date(Date.now() - (i + 1) * 3600000).toISOString(),
+    }))
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse([recent]))
+      .mockResolvedValueOnce(jsonResponse([])) // older-incidents probe
+      .mockResolvedValueOnce(jsonResponse(matches)) // 10 shown + sentinel
+      .mockResolvedValueOnce(jsonResponse(matches)) // next page: all 11
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    render(<IncidentVault devices={[device]} onSessionExpired={() => {}} />)
+    await screen.findByText('Showing 1 incident from the past 30 minutes')
+
+    fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'backdoor' } })
+    expect(
+      await screen.findByText(/Showing 10 incidents matching your filters, back to/),
+    ).toBeInTheDocument()
+    const searchUrl = new URL(String(fetchMock.mock.calls[2][0]), 'http://localhost')
+    expect(searchUrl.searchParams.get('q')).toBe('backdoor')
+    // No 30-minute window bound once a filter is active.
+    expect(searchUrl.searchParams.get('from')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load older incidents' }))
+    expect(
+      await screen.findByText(/Showing 11 incidents matching your filters, back to/),
+    ).toBeInTheDocument()
+    expect(screen.getByText('No older incidents.')).toBeInTheDocument()
+    const loadUrl = new URL(String(fetchMock.mock.calls[3][0]), 'http://localhost')
+    expect(loadUrl.searchParams.get('q')).toBe('backdoor')
+    expect(loadUrl.searchParams.get('limit')).toBe('21')
   })
 
   it('summary text is shareable and honest about media', () => {

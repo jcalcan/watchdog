@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   downloadIncidentExport,
   fetchIncidentDetail,
@@ -24,6 +24,13 @@ const EVENT_TYPES = [
   'contact_sensor_faulted',
   'contact_sensor_cleared',
 ]
+
+/** Default Vault window: only incidents from the past 30 minutes. */
+const WINDOW_MINUTES = 30
+/** Incidents shown per page; "Load older incidents" adds one page at a time. */
+const PAGE_SIZE = 10
+/** Backend hard cap per query; beyond this, search/date filters narrow it. */
+const MAX_SHOWN = 100
 
 interface IncidentVaultProps {
   devices: Device[]
@@ -54,6 +61,13 @@ function deliveryPill(row: IncidentSummary) {
  * Incident Vault: searchable/filterable incident history with timeline,
  * authenticated snapshot/clip media, copyable summary, and JSON/CSV/ZIP
  * report download. Sensor-only incidents stay timeline-only.
+ *
+ * The list opens on the past 30 minutes only, one page at a time, so the
+ * Vault never starts as an endless scroll of history. "Load older
+ * incidents" adds the next page of older incidents (first the rest of the
+ * 30-minute window, then earlier history). Any active filter (search,
+ * device, event, or date range) overrides the default window: filtering is
+ * explicit intent, so matching incidents page in from newest instead.
  */
 export function IncidentVault({ devices, onSessionExpired, initialGroupId }: IncidentVaultProps) {
   const [rows, setRows] = useState<IncidentSummary[]>([])
@@ -68,44 +82,154 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
   const [detailLoading, setDetailLoading] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [mediaFetching, setMediaFetching] = useState(false)
+  // Paging state: 'window' shows the past 30 minutes, 'all' is the same
+  // unfiltered list expanded into older history. Filters page separately.
+  const [phase, setPhase] = useState<'window' | 'all'>('window')
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const [hasMore, setHasMore] = useState(false)
+  const [moreInWindow, setMoreInWindow] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null)
+  const windowStartRef = useRef<Date | null>(null)
+  // Bumped on every reset so a slow "load older" can never overwrite a
+  // newer filter/refresh result.
+  const generationRef = useRef(0)
 
-  const load = useCallback(
-    async (signal?: AbortSignal) => {
-      setError(null)
-      try {
-        setRows(
-          await fetchIncidents(
-            {
-              q: search.trim() || undefined,
-              deviceId: deviceId || undefined,
-              eventType: eventType || undefined,
-              from: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
-              to: to ? new Date(`${to}T23:59:59`).toISOString() : undefined,
-              limit: 50,
-            },
-            signal,
-          ),
+  const hasFilters = Boolean(search.trim() || deviceId || eventType || from || to)
+
+  // One page fetch. Requests limit + 1 as a sentinel so hasMore is exact,
+  // and refetches with a larger limit on each "load older" instead of
+  // cursoring by timestamp: the API orders by incident end, so a
+  // start-time cursor could skip a short incident that ended before a
+  // longer one. The existing from/to/limit API support is enough; at the
+  // 100 cap the sentinel is clamped away and hasMore honestly ends.
+  const fetchPage = useCallback(
+    async (
+      pagePhase: 'window' | 'all' | 'filtered',
+      pageLimit: number,
+      windowStart: Date,
+      signal?: AbortSignal,
+    ) => {
+      const fetched = await fetchIncidents(
+        {
+          q: search.trim() || undefined,
+          deviceId: deviceId || undefined,
+          eventType: eventType || undefined,
+          from:
+            pagePhase === 'window'
+              ? windowStart.toISOString()
+              : pagePhase === 'filtered' && from
+                ? new Date(`${from}T00:00:00`).toISOString()
+                : undefined,
+          to:
+            pagePhase === 'filtered' && to
+              ? new Date(`${to}T23:59:59`).toISOString()
+              : undefined,
+          limit: pageLimit + 1,
+        },
+        signal,
+      )
+      const page = fetched.slice(0, pageLimit)
+      const moreInWindow = pagePhase === 'window' && fetched.length > pageLimit
+      let more = fetched.length > pageLimit
+      if (pagePhase === 'window' && !more) {
+        // Whole window is shown; probe whether any older incident exists
+        // so the button only appears when it will actually load something.
+        const probe = await fetchIncidents(
+          { to: windowStart.toISOString(), limit: 2 },
+          signal,
         )
+        const shown = new Set(page.map((r) => r.groupId))
+        more = probe.some((r) => !shown.has(r.groupId))
+      }
+      return { page, more, moreInWindow }
+    },
+    [search, deviceId, eventType, from, to],
+  )
+
+  // Initial load, filter change, and Refresh all reset to the first page:
+  // the past 30 minutes unfiltered, or the newest matches when filtered.
+  const loadInitial = useCallback(
+    async (signal?: AbortSignal) => {
+      const generation = ++generationRef.current
+      const windowStart = new Date(Date.now() - WINDOW_MINUTES * 60000)
+      windowStartRef.current = windowStart
+      setPhase('window')
+      setLimit(PAGE_SIZE)
+      setHasMore(false)
+      setMoreInWindow(false)
+      setLoadMoreError(null)
+      setError(null)
+      setLoading(true)
+      try {
+        const result = await fetchPage(
+          hasFilters ? 'filtered' : 'window',
+          PAGE_SIZE,
+          windowStart,
+          signal,
+        )
+        if (signal?.aborted || generation !== generationRef.current) return
+        setRows(result.page)
+        setHasMore(result.more)
+        setMoreInWindow(result.moreInWindow)
       } catch (err: unknown) {
-        if (signal?.aborted) return
+        if (signal?.aborted || generation !== generationRef.current) return
         if (isSessionExpired(err)) {
           onSessionExpired()
           return
         }
         setError(err instanceof Error ? err.message : 'Failed to load incidents.')
+      } finally {
+        if (!signal?.aborted && generation === generationRef.current) setLoading(false)
       }
     },
-    [search, deviceId, eventType, from, to, onSessionExpired],
+    [fetchPage, hasFilters, onSessionExpired],
   )
 
   useEffect(() => {
     const controller = new AbortController()
-    setLoading(true)
-    load(controller.signal).finally(() => {
-      if (!controller.signal.aborted) setLoading(false)
-    })
+    void loadInitial(controller.signal)
     return () => controller.abort()
-  }, [load])
+  }, [loadInitial])
+
+  async function loadMore() {
+    if (!hasMore || loading || loadingMore) return
+    const generation = generationRef.current
+    // Crossing out of the window keeps everything shown and adds one page
+    // of older history on top of it.
+    const crossing = !hasFilters && phase === 'window' && !moreInWindow
+    const nextPhase = crossing ? 'all' : phase
+    const nextLimit = Math.min(
+      MAX_SHOWN,
+      (crossing ? rows.length : limit) + PAGE_SIZE,
+    )
+    setLoadingMore(true)
+    setLoadMoreError(null)
+    try {
+      const result = await fetchPage(
+        hasFilters ? 'filtered' : nextPhase,
+        nextLimit,
+        windowStartRef.current ?? new Date(Date.now() - WINDOW_MINUTES * 60000),
+      )
+      if (generation !== generationRef.current) return
+      setPhase(nextPhase)
+      setLimit(nextLimit)
+      setRows(result.page)
+      setHasMore(result.more)
+      setMoreInWindow(result.moreInWindow)
+    } catch (err: unknown) {
+      if (generation !== generationRef.current) return
+      if (isSessionExpired(err)) {
+        onSessionExpired()
+        return
+      }
+      setLoadMoreError(
+        err instanceof Error ? err.message : 'Failed to load older incidents.',
+      )
+    } finally {
+      if (generation === generationRef.current) setLoadingMore(false)
+    }
+  }
 
   async function openDetail(groupId: string) {
     if (detail?.groupId === groupId) {
@@ -282,6 +406,18 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
     </div>
   ) : null
 
+  // Clear showing range/count, updated as older pages load.
+  const oldest = rows.at(-1)
+  const countLabel = `${rows.length} incident${rows.length === 1 ? '' : 's'}`
+  const backTo = oldest
+    ? `, back to ${new Date(oldest.startedAt).toLocaleString()}`
+    : ''
+  const summary = hasFilters
+    ? `Showing ${countLabel} matching your filters${backTo}`
+    : phase === 'window'
+      ? `Showing ${countLabel} from the past ${WINDOW_MINUTES} minutes`
+      : `Showing ${countLabel} · past ${WINDOW_MINUTES} minutes plus older${backTo}`
+
   return (
     <section className="wd-card wd-vault" aria-label="Incident Vault">
       <div className="wd-card-head">
@@ -289,8 +425,8 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
         <button
           type="button"
           className="wd-btn wd-btn-secondary"
-          onClick={() => load()}
-          disabled={loading}
+          onClick={() => void loadInitial()}
+          disabled={loading || loadingMore}
         >
           Refresh
         </button>
@@ -368,6 +504,12 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
         </div>
       </div>
 
+      {!loading && !error && rows.length > 0 ? (
+        <p className="wd-vault-summary" aria-live="polite">
+          {summary}
+        </p>
+      ) : null}
+
       {loading ? (
         <p className="wd-state wd-state-loading">Loading incidents…</p>
       ) : error ? (
@@ -376,8 +518,28 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
         </p>
       ) : rows.length === 0 ? (
         <div className="wd-state wd-state-empty">
-          <p className="wd-state-title">No incidents match</p>
-          <p className="wd-state-sub">Try a wider date range or clear the filters.</p>
+          {hasFilters ? (
+            <>
+              <p className="wd-state-title">No incidents match</p>
+              <p className="wd-state-sub">Try a wider date range or clear the filters.</p>
+            </>
+          ) : hasMore ? (
+            <>
+              <p className="wd-state-title">
+                No incidents in the past {WINDOW_MINUTES} minutes
+              </p>
+              <p className="wd-state-sub">
+                Load older incidents below to see earlier activity.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="wd-state-title">No incidents yet</p>
+              <p className="wd-state-sub">
+                Incidents from the past {WINDOW_MINUTES} minutes will appear here.
+              </p>
+            </>
+          )}
         </div>
       ) : (
         <ul className="wd-incidents">
@@ -420,6 +582,32 @@ export function IncidentVault({ devices, onSessionExpired, initialGroupId }: Inc
           ))}
         </ul>
       )}
+
+      {!loading && !error ? (
+        <div className="wd-vault-loadmore">
+          {loadMoreError ? (
+            <p className="wd-state wd-state-error" role="alert">
+              {loadMoreError}
+            </p>
+          ) : null}
+          {hasMore ? (
+            <button
+              type="button"
+              className="wd-btn wd-btn-secondary"
+              onClick={() => void loadMore()}
+              disabled={loadingMore}
+            >
+              {loadingMore ? 'Loading older incidents…' : 'Load older incidents'}
+            </button>
+          ) : rows.length > 0 ? (
+            <p className="wd-vault-end">
+              {rows.length >= MAX_SHOWN
+                ? `Showing the newest ${MAX_SHOWN} incidents. Use search or a date range to see older ones.`
+                : 'No older incidents.'}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   )
 }
